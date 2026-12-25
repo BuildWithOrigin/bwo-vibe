@@ -201,6 +201,9 @@ test('vfx: sequences, bursts, rates and seeking', () => {
   loop.seek(1.05); assert.equal(loop.particles[0].length, 3);
 });
 
+/** Waits for what a terminal should receive, however slow the machine. */
+const wrote = async (written, n) => { for (let i = 0; i < 500 && written.length < n; i++) await new Promise((r) => { setTimeout(r, 10); }); };
+
 test('answers wait for the end of the turn; a pane blocked on a question gets nothing', async (t) => {
   const { Agents } = await import('../src/main/agents.js');
   const projects = new Projects(tmp(), tmp(), template), project = projects.create('Agents'), done = [];
@@ -212,7 +215,7 @@ test('answers wait for the end of the turn; a pane blocked on a question gets no
   await agents.hook(pane, 'PostToolUse', {});
   assert.deepEqual(written, []);
   await agents.hook(pane, 'Stop', {});
-  await new Promise((r) => { setTimeout(r, 1100); });
+  await wrote(written, 2);
   assert.deepEqual(written, ['\x1b[200~refais\x1b[201~', '\r']);
   assert.equal(agents.deliver('inconnu-pane', 'p1', 'x'), 'envoyé');
   const deny = await agents.hook(pane, 'PreToolUse', null);
@@ -229,7 +232,7 @@ test('answers wait for the end of the turn; a pane blocked on a question gets no
   assert.deepEqual(written, []);
   assert.deepEqual(project.panes.find((x) => x.id === 'p1').queue, ['plus tard']); // survives a restart
   await agents.hook(pane, 'Interrupt', {});
-  await new Promise((r) => { setTimeout(r, 600); });
+  await wrote(written, 1);
   assert.deepEqual(written, ['\x1b[200~plus tard\x1b[201~']);
 
   // Studio stays with the pane while its background subagent works.
