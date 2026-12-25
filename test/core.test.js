@@ -59,7 +59,12 @@ test('each Claude account has its own folder, and nothing overrides its sign-in'
   createAccountDir(path.join(root, 'comptes', 'c'), main);
   assert.equal(fs.readFileSync(path.join(main, 'settings.json'), 'utf8'), '{ // mal écrit'); // the user's own file stays
 
+  fs.writeFileSync(path.join(root, 'etat.json'), JSON.stringify({ settings: { theme: 'clair' } })); // saved by 0.5.0
   const projects = new Projects(root, root, root);
+  assert.equal(projects.state.settings.theme, 'auto');
+  projects.state.settings.theme = 'clair';
+  projects.save();
+  assert.equal(new Projects(root, root, root).state.settings.theme, 'clair'); // chosen since: kept
   assert.equal(projects.accountDir(''), undefined);
   assert.throws(() => projects.accountDir('../..'), /n’existe plus/);
   projects.state.accounts.push({ id: 'a', name: 'Pro' });

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, protocol, shell } from 'electron';
+import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -34,6 +34,15 @@ const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, s
 
 let win, projects, agents, history, leaving = false;
 const open = new Map(); // project id -> folder watcher
+
+/** The theme on screen: the user's choice, or the computer's. */
+const theme = () => { const t = projects.state.settings.theme; return t !== 'auto' ? t : nativeTheme.shouldUseDarkColors ? 'sombre' : 'clair'; };
+function showTheme() {
+  if (!win || win.isDestroyed()) return;
+  win.setTitleBarOverlay(BAR[theme()]);
+  emit('theme', theme());
+}
+nativeTheme.on('updated', showTheme); // changed in Windows while the app is open
 
 const emit = (type, payload) => { if (win && !win.isDestroyed()) win.webContents.send('event', type, payload); };
 
@@ -100,9 +109,9 @@ const api = {
   pasteText: () => clipboard.readText(),
   saveSettings: (s) => {
     const { projectsDir, model, visualModel, account, mode, fontSize, theme } = { ...projects.state.settings, ...s };
-    projects.state.settings = { projectsDir, model, visualModel, account: projects.state.accounts.some((a) => a.id === account) ? account : '', mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: theme === 'sombre' ? 'sombre' : 'clair' };
+    projects.state.settings = { projectsDir, model, visualModel, account: projects.state.accounts.some((a) => a.id === account) ? account : '', mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: ['clair', 'sombre'].includes(theme) ? theme : 'auto' };
     projects.save();
-    win.setTitleBarOverlay(BAR[projects.state.settings.theme]);
+    showTheme();
     return projects.state.settings;
   },
   checkUpdate,
@@ -306,7 +315,7 @@ function mayLeave(action) {
 }
 
 function createWindow() {
-  const bar = BAR[projects.state.settings.theme] ?? BAR.clair;
+  const bar = BAR[theme()];
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 940, minHeight: 600, backgroundColor: bar.color, show: false,
     titleBarStyle: 'hidden', titleBarOverlay: bar,
@@ -334,7 +343,7 @@ else {
     agents = new Agents(projects, runDir, emit, (project, pane) => { if (tools.git) history.snapshot(project, `${pane.name}${pane.mission ? ` : ${pane.mission}` : ''}`).catch(() => {}); });
     await detectTools();
     await startServer(agents.byToken, (pane, event, input) => agents.hook(pane, event, input), makeToolset({ projects, agents, changed, attention }));
-    protocol.handle('bwo', handler(appRoot, projects));
+    protocol.handle('bwo', handler(appRoot, projects, theme));
     ipcMain.handle('call', async (e, name, args) => {
       if (e.senderFrame?.url !== PAGE || e.senderFrame !== win.webContents.mainFrame) return { error: 'Interdit' };
       if (!Object.hasOwn(api, name)) return { error: `Fonction inconnue : ${name}` };

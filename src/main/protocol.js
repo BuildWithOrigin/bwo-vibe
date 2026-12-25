@@ -26,7 +26,7 @@ function send(file, request, headers = {}) {
   return new Response(Readable.toWeb(fs.createReadStream(file, { start, end })), { status, headers });
 }
 
-export function handler(appRoot, projects) {
+export function handler(appRoot, projects, theme) {
   return (request) => {
     try {
       const url = new URL(request.url);
@@ -44,7 +44,7 @@ export function handler(appRoot, projects) {
       const file = path.join(appRoot, clean);
       if (!clean.endsWith('src/ui/index.html')) return send(file, request);
       // The theme comes with the page: no light flash before a dark window.
-      const html = fs.readFileSync(file, 'utf8').replace('<html lang="fr"', `<html lang="fr" data-theme="${projects.state.settings.theme === 'sombre' ? 'sombre' : 'clair'}"`);
+      const html = fs.readFileSync(file, 'utf8').replace('<html lang="fr"', `<html lang="fr" data-theme="${theme()}"`);
       const importmap = html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1].replaceAll('\r\n', '\n');
       const hash = createHash('sha256').update(importmap).digest('base64');
       return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': `default-src 'none'; script-src bwo://app 'sha256-${hash}'; style-src bwo://app 'unsafe-inline'; img-src bwo: blob: data:; media-src bwo:; connect-src bwo: blob: data:; frame-src bwo://projet; font-src bwo: data:` } });

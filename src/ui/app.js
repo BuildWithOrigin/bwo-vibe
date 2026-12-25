@@ -15,8 +15,7 @@ export const modelOf = (role) => (S.roles[role]?.visual ? S.settings.visualModel
 /** A list of the Claude accounts, once there are several. */
 export const accountSelect = (value, onchange, props = {}) => { const el = select({ '': 'Compte principal', ...Object.fromEntries(S.accounts.map((a) => [a.id, a.name])) }, value ?? S.settings.account, onchange, props.label ?? 'Compte Claude'); el.hidden = !S.accounts.length || !!props.hidden; return el; };
 export const maker = (model) => (model === 'chatgpt' ? 'ChatGPT' : 'Claude');
-const THEMES = { clair: 'Clair', sombre: 'Sombre' };
-const applyTheme = () => { document.documentElement.dataset.theme = S.settings.theme; };
+const THEMES = { auto: 'Comme Windows', clair: 'Clair', sombre: 'Sombre' };
 const brand = (cls = '') => h('span.brand', { class: cls }, 'BWO Vibe', h('i', {}, '.'));
 export const select = (options, value, onchange, label) => h('select', { onchange: (e) => onchange(e.target.value), 'aria-label': label }, Object.entries(options).map(([k, v]) => h('option', { value: k, selected: k === value }, v)));
 
@@ -213,7 +212,7 @@ function settings() {
         const u = await call('checkUpdate');
         toast({ aucune: 'Tu as déjà la dernière version.', telechargement: `La version ${u.version} se télécharge.`, prete: `La version ${u.version} est prête : clique sur « Mettre à jour » en haut.` }[u.state]);
       })),
-      h('div.row.end', {}, h('div.row', {}, button('Annuler', null, () => close()), button('Enregistrer', null, async () => { S.settings = await call('saveSettings', s); applyTheme(); agentsUI.applyFont(); resetChoices(); close(); draw(); }, 'primary')))];
+      h('div.row.end', {}, h('div.row', {}, button('Annuler', null, () => close()), button('Enregistrer', null, async () => { S.settings = await call('saveSettings', s); agentsUI.applyFont(); resetChoices(); close(); draw(); }, 'primary')))];
   });
 }
 
@@ -246,6 +245,7 @@ addEventListener('keydown', (e) => { if (e.ctrlKey && !e.altKey && e.key.toLower
 // --- Events from the main process ----------------------------------------------------------------
 window.bwo.on((type, d) => {
   if (type === 'data') return agentsUI.onData(d);
+  if (type === 'theme') { document.documentElement.dataset.theme = d; return; }
   if (type === 'toast') return toast(d.text, d.bad);
   if (type === 'goto') return S.open.includes(d.projectId) && go(d.projectId, d.section);
   if (type === 'pane') { if (S.open.includes(d.projectId)) { agentsUI.onPane(d); drawTopbar(); } }
@@ -258,5 +258,4 @@ window.bwo.on((type, d) => {
 });
 
 Object.assign(S, await call('init'));
-applyTheme();
 draw();
