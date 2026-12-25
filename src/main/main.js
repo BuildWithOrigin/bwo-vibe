@@ -10,6 +10,7 @@ import { createAccountDir, accountStatus, signIn, signOut } from './accounts.js'
 import { History } from './history.js';
 import { startServer } from './server.js';
 import { Phones, phoneCommands } from './phone.js';
+import { picture } from './picture.js';
 import { newSecret } from '../phone/link.js';
 import { makeToolset, publishImage, captureStudio, linkedStudio } from './toolset.js';
 import { detectTools, tools, run } from './tools.js';
@@ -36,7 +37,8 @@ const RELAY = process.env.BWO_RELAY ?? 'https://bwo-vibe.bwo-vibe-relay.workers.
 // Window buttons, in the colours of style.css.
 const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, sombre: { color: '#14100d', symbolColor: '#b09f91', height: 44 } };
 
-let win, projects, agents, history, phones, awake, leaving = false;
+let win, projects, agents, history, phones, awake, newsAfter, leaving = false;
+const drawings = new Map(); // asked of the window: id -> its answer
 const open = new Map(); // project id -> folder watcher
 
 /** The theme on screen: the user's choice, or the computer's. */
@@ -52,10 +54,10 @@ const emit = (type, payload) => { if (win && !win.isDestroyed()) win.webContents
 
 function changed(projectId) { emit('files', { projectId }); }
 
-function attention(pane, title, body) {
+function attention(pane, title, body, section = 'assets') {
   if (win.isFocused() || !Notification.isSupported()) return;
   const n = new Notification({ title, body });
-  n.on('click', () => { win.show(); win.focus(); emit('goto', { projectId: pane.projectId, section: 'assets' }); });
+  n.on('click', () => { win.show(); win.focus(); emit('goto', { projectId: pane.projectId, section }); });
   n.show();
 }
 
@@ -89,6 +91,16 @@ const noteFile = (id, name) => {
   return inside(projects.get(id).dir, path.join('notes', name));
 };
 
+/** The window's picture of a 3D model or an effect. */
+function draw(projectId, rel, kind) {
+  const id = randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => drawings.get(id)(null), 20000);
+    drawings.set(id, (data) => { clearTimeout(timer); drawings.delete(id); data ? resolve(data) : reject(new Error('Aperçu impossible : regarde cette création sur le PC.')); });
+    emit('draw', { id, asset: rel, kind, from: projectId });
+  });
+}
+
 /** Looks for the agent's program again when it is missing: it may just have been installed. */
 async function findAgent(model) {
   if (model === CHATGPT ? !codexReady() : !tools.claude) emit('tools', await detectTools(true));
@@ -115,7 +127,7 @@ function setPhone(secret) {
 
 /** Everything the interface can ask for. */
 const api = {
-  init: async () => ({ projects: projects.list(), presets: projects.state.presets, accounts: projects.state.accounts, settings: projects.state.settings, tools: await detectTools(), roles: ROLES, jobs: KIND_JOBS, version: app.getVersion(), update }),
+  init: async () => ({ projects: projects.list(), presets: projects.state.presets, accounts: projects.state.accounts, settings: projects.state.settings, tools: await detectTools(), roles: ROLES, jobs: KIND_JOBS, version: app.getVersion(), newsAfter, update }),
   detectTools: () => detectTools(true),
   link: (key) => { if (Object.hasOwn(LINKS, key)) return shell.openExternal(LINKS[key]); },
   copy: (text) => clipboard.writeText(String(text)),
@@ -169,7 +181,8 @@ const api = {
   pickFolder: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; },
 
   projects: () => projects.list(),
-  createProject: (name) => projects.create(name),
+  createProject: (name) => { const p = projects.create(name); emit('projects'); return p; },
+  drawn: (id, data) => { drawings.get(id)?.(data); },
   addProject: async () => { const dir = await api.pickFolder(); return dir && projects.add(dir); },
   renameProject: (id, name) => { name = String(name).trim().slice(0, 80); if (name) projects.update(id, { name }); },
   forgetProject: (id) => { closeProject(id); projects.forget(id); },
@@ -187,6 +200,9 @@ const api = {
 
   startAgent: async (opts) => agents.start(opts.type === 'terminal' ? opts : { ...opts, model: await modelFor(opts.role, opts.model) }),
   resumeAgent: async (projectId, paneId) => { await findAgent(projects.get(projectId).panes.find((p) => p.id === paneId)?.model); return agents.resume(projectId, paneId); },
+  hasChatgpt: () => codexReady(),
+  /** `to`: a Claude account, '' for the main one, or 'chatgpt'. */
+  handOver: (projectId, paneId, to) => agents.handOver(projectId, paneId, to === CHATGPT ? { model: CHATGPT } : { account: to }),
   closeAgent: (projectId, paneId) => agents.close(projectId, paneId),
   pauseProject: (id) => agents.pause(id),
   write: (paneId, data) => agents.write(paneId, data),
@@ -355,12 +371,19 @@ else {
     const appRoot = app.getAppPath();
     projects = new Projects(userData, app.getPath('documents'), path.join(appRoot.replace(/app\.asar$/, 'app.asar.unpacked'), 'template'));
     history = new History(userData);
+    // News are shown once, after an update; until 0.6.1 the version was not kept.
+    if (!projects.isNew && projects.state.version !== app.getVersion()) newsAfter = projects.state.version ?? '';
+    projects.state.version = app.getVersion();
+    projects.save();
     const runDir = path.join(userData, 'agents');
     fs.rmSync(runDir, { recursive: true, force: true }); // leftovers of a crash
-    agents = new Agents(projects, runDir, emit, (project, pane) => { if (tools.git) history.snapshot(project, `${pane.name}${pane.mission ? ` : ${pane.mission}` : ''}`).catch(() => {}); });
+    agents = new Agents(projects, runDir, emit, (project, pane) => {
+      if (pane.limit) attention(pane, `${pane.name} s’est arrêté`, pane.activity, 'agents');
+      if (tools.git) history.snapshot(project, `${pane.name}${pane.mission ? ` : ${pane.mission}` : ''}`).catch(() => {});
+    });
     phones = new Phones({
       relay: RELAY, agents,
-      commands: phoneCommands({ version: app.getVersion(), projects, agents, startAgent: api.startAgent, resumeAgent: api.resumeAgent, open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
+      commands: phoneCommands({ version: app.getVersion(), projects, agents, api, picture: (project, a) => picture(project, a, (rel, kind) => draw(project.id, rel, kind)), open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
       onState: (s) => emit('phone', s), onJoin: () => emit('toast', { text: 'Un téléphone est connecté à BWO Vibe.' }),
     });
     await detectTools();

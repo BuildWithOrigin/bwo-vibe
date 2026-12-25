@@ -16,8 +16,8 @@ function guard() {
   });
 }
 
-/** Renders a local HTML page to PNG in a hidden, sandboxed window. */
-export async function renderHtml(root, file, width, height, transparent) {
+/** Renders a local HTML page to PNG in a hidden, sandboxed window. whole: as tall as the page, within reason. */
+export async function renderHtml(root, file, width, height, transparent, whole) {
   guard();
   const win = new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { offscreen: true, sandbox: true, partition: 'rendu' } });
   const cdp = win.webContents.debugger, { id } = win.webContents;
@@ -35,6 +35,10 @@ export async function renderHtml(root, file, width, height, transparent) {
       if (transparent) await cdp.sendCommand('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
       await win.loadFile(file);
       await win.webContents.executeJavaScript('Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]).then(() => new Promise((r) => setTimeout(r, 300)))');
+      if (whole) {
+        height = Math.min(4096, Math.max(height, await win.webContents.executeJavaScript('document.documentElement.scrollHeight')));
+        await cdp.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      }
       const { data } = await cdp.sendCommand('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale: 1 }, captureBeyondViewport: true });
       return Buffer.from(data, 'base64');
     })()]);

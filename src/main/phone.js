@@ -2,21 +2,35 @@
 import os from 'node:os';
 import { Link, roomOf } from '../phone/link.js';
 import { ROLES } from './roles.js';
+import { MODELS } from '../ui/models.js';
+import { waiting } from './assets.js';
 
 const KEYS = { echap: '\x1b', entree: '\r', tab: '\t', 'maj-tab': '\x1b[Z', 'ctrl-c': '\x03', haut: '\x1b[A', bas: '\x1b[B', droite: '\x1b[C', gauche: '\x1b[D', 'page-haut': '\x1b[5~', 'page-bas': '\x1b[6~', ...Object.fromEntries([...'123456789'].map((n) => [n, n])) };
 const PING = 45000;
 
-/** All a phone may ask for. `open` opens the project on the PC too; `startAgent` and `resumeAgent` are the app's own. */
-export function phoneCommands({ version, projects, agents, open, startAgent, resumeAgent }) {
+/** All a phone may ask for. `open` opens the project on the PC too; `api` is the app's own functions, of which only these are used. */
+export function phoneCommands({ version, projects, agents, open, api, picture }) {
   const live = (paneId) => { const p = agents.panes.get(paneId); if (!p?.pty) throw new Error('Cet agent est arrêté.'); return p; };
+  const review = (projectId, rel) => { const a = waiting(projects.get(projectId)).find((x) => x.path === rel); if (!a) throw new Error('Cette création n’attend plus de réponse.'); return a; };
   return {
-    init: () => ({ version, pc: os.hostname(), roles: Object.fromEntries(Object.entries(ROLES).map(([k, { label, hint }]) => [k, { label, hint }])), projects: projects.list().filter((p) => !p.missing).map((p) => ({ id: p.id, name: p.name, panes: agents.list(p.id) })) }),
-    start: (projectId, role, text) => {
+    init: () => ({ version, models: MODELS, model: { code: projects.state.settings.model, visual: projects.state.settings.visualModel }, account: projects.state.settings.account, accounts: projects.state.accounts.map(({ id, name }) => ({ id, name })), chatgpt: api.hasChatgpt(), pc: os.hostname(), roles: Object.fromEntries(Object.entries(ROLES).map(([k, { label, hint, visual }]) => [k, { label, hint, visual }])), projects: projects.list().filter((p) => !p.missing).map((p) => ({ id: p.id, name: p.name, panes: agents.list(p.id), reviews: waiting(p) })) }),
+    create: (name) => api.createProject(clean(name).slice(0, 80)).id,
+    start: (projectId, role, text, { model, account } = {}) => {
       if (!Object.hasOwn(ROLES, role)) throw new Error('Rôle inconnu');
+      if (model !== undefined && !Object.hasOwn(MODELS, model)) throw new Error('Modèle inconnu');
       open(projectId);
-      return startAgent({ projectId, role, prompt: clean(text) });
+      return api.startAgent({ projectId, role, prompt: clean(text), model, account });
     },
-    resume: (projectId, paneId) => { open(projectId); return resumeAgent(projectId, paneId); },
+    resume: (projectId, paneId) => { open(projectId); return api.resumeAgent(projectId, paneId); },
+    handOver: (projectId, paneId, to) => api.handOver(projectId, paneId, String(to)),
+    reviews: (projectId) => waiting(projects.get(projectId)),
+    picture: (projectId, rel) => picture(projects.get(projectId), review(projectId, rel)),
+    /** Returns how many creations of the same request still wait. */
+    verdict: (projectId, rel, accepted, remark) => {
+      review(projectId, rel);
+      open(projectId); // the answer may wake its agent up
+      return api.verdict(projectId, [rel], !!accepted, clean(remark));
+    },
     close: (projectId, paneId) => agents.close(projectId, paneId),
     key: (paneId, key) => { if (Object.hasOwn(KEYS, key)) agents.write(live(paneId).id, KEYS[key]); },
     /** `answering`: what the phone was showing. A message must never land in a question that opened meanwhile, where « 1 » means yes. */
@@ -95,7 +109,7 @@ export class Phones {
       frame.set(bytes, 4);
       ws.send(frame);
     };
-    const s = { known: false, watch: null };
+    const s = { known: false, watch: null, reviews: new Map() };
     s.link = new Link(this.secret, 'pc', send, (m) => this.#answer(s, m), () => {
       if (this.sessions.get(id) !== s) return;
       this.#leave(id);
@@ -161,6 +175,12 @@ export class Phones {
   /** Every event of the app goes through here. */
   forward(type, payload) {
     if (type === 'pane' || type === 'paneGone') for (const s of this.sessions.values()) if (s.known) s.link.send({ event: type, payload });
+    if (type === 'files') { // any file of the project: worth a message only when the creations to judge changed
+      const known = [...this.sessions.values()].filter((s) => s.known);
+      if (!known.length) return;
+      const list = this.commands.reviews(payload.projectId), key = JSON.stringify(list);
+      for (const s of known) if (s.reviews.get(payload.projectId) !== key) { s.reviews.set(payload.projectId, key); s.link.send({ event: 'reviews', payload: { projectId: payload.projectId, reviews: list } }); }
+    }
     if (type === 'data') for (const s of this.sessions.values()) {
       const w = s.watch;
       if (w?.paneId !== payload.paneId) continue;

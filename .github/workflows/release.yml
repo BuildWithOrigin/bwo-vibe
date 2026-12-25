@@ -24,4 +24,4 @@ jobs:
       - run: npm test
       - run: npm run dist -- --publish never
       # Published in one go: installed apps never see a release whose files are still uploading.
-      - run: gh release create "$GITHUB_REF_NAME" dist/BWO-Vibe-Setup.exe dist/BWO-Vibe-Setup.exe.blockmap dist/latest.yml --verify-tag --generate-notes --title "BWO Vibe ${GITHUB_REF_NAME#v}"
+      - run: gh release create "$GITHUB_REF_NAME" dist/BWO-Vibe-Setup.exe dist/BWO-Vibe-Setup.exe.blockmap dist/latest.yml --verify-tag --notes "$(node -e "import('./src/ui/news.js').then(({ NEWS }) => console.log(NEWS.find((n) => 'v' + n.version === process.env.GITHUB_REF_NAME).items.map((t) => '- ' + t).join('\n')))")" --title "BWO Vibe ${GITHUB_REF_NAME#v}"

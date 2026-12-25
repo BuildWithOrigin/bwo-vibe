@@ -14,6 +14,8 @@ import { studioTool, decide, FREE } from './guard.js';
 import { studioFor, listStudios } from './studio.js';
 import { codexArgs } from './codex.js';
 import { agentEnv } from './accounts.js';
+import { limitOf, backAt, takeOver } from './limit.js';
+import { reassign } from './assets.js';
 
 const HOOKS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStop', 'SessionEnd'];
 const READY = ['done', 'interrupted', 'error']; // turn over: a message can be typed in
@@ -43,8 +45,8 @@ export class Agents {
   }
 
   static view(p) {
-    const { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account, lent } = p;
-    return { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account, live: !!p.pty, lent };
+    const { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account, lent, limit } = p;
+    return { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account, live: !!p.pty, lent, limit };
   }
   list(projectId) {
     const live = [...this.panes.values()].filter((p) => p.projectId === projectId);
@@ -55,7 +57,7 @@ export class Agents {
   byToken = (token) => [...this.panes.values()].find((p) => p.token === token);
 
   #changed(p) { this.emit('pane', Agents.view(p)); }
-  #set(p, patch) { Object.assign(p, patch); this.#changed(p); }
+  #set(p, patch) { Object.assign(p, patch); if (patch.state && patch.state !== 'error') p.limit = undefined; this.#changed(p); }
   #persist(p) {
     const project = this.projects.get(p.projectId);
     const { id, type, role, name, tab, sessionId, started, mission, model, mode, job, queue, pending, account } = p;
@@ -245,12 +247,22 @@ export class Agents {
     this.emit('paneGone', { projectId, paneId });
   }
   /** Stops the project's agents but keeps them resumable. */
-  pause(projectId) {
-    for (const p of [...this.panes.values()].filter((x) => x.projectId === projectId)) {
-      this.#stop(p);
-      this.panes.delete(p.id);
-      this.emit('pane', { ...Agents.view(p), state: 'paused' });
-    }
+  pause(projectId) { for (const p of [...this.panes.values()].filter((x) => x.projectId === projectId)) this.#pause(p); }
+  #pause(p) {
+    this.#stop(p);
+    this.panes.delete(p.id);
+    this.emit('pane', { ...Agents.view(p), state: 'paused', limit: undefined });
+  }
+  /** Gives the task of an agent stopped by its account's limit to a new one. The first is paused: Claude Code would go on by itself once the limit is over. */
+  handOver(projectId, paneId, { model, account }) {
+    const p = this.panes.get(paneId);
+    if (!p?.limit) throw new Error('Cet agent n’est plus arrêté par sa limite.');
+    const next = this.start({ projectId, role: p.role, tab: p.tab, name: p.name.replace(/( ChatGPT)?( \d+)?$/, ''), model: model ?? p.model, account, mode: p.mode, job: p.job, prompt: takeOver(p.transcript, p.queue) });
+    p.queue = [];
+    this.#persist(p);
+    reassign(this.projects.get(projectId), p.id, next);
+    this.#pause(p);
+    return next;
   }
   stopAll() { for (const p of this.panes.values()) if (p.pty) this.#stop(p); }
   busy() { return [...this.panes.values()].filter((p) => p.pty && ['working', 'waiting'].includes(p.state)).length; }
@@ -281,6 +293,7 @@ export class Agents {
       else if (event === 'SubagentStop' || input.turn_id !== p.turn) input.agent_id ??= input.turn_id;
       else p.over = ['Stop', 'StopFailure', 'Interrupt'].includes(event) || event === 'PostModelRequest' && input.status !== 'completed';
     }
+    if (input?.transcript_path && !input.agent_id) p.transcript = input.transcript_path;
     const sub = input?.agent_id; // set when the event comes from a subagent
     const busy = sub && p.over ? 'done' : 'working'; // a Codex subagent may outlive its agent's turn, which is not started again
     if (sub && !['PermissionRequest', 'Notification'].includes(event)) p.asking.delete(sub);
@@ -321,7 +334,9 @@ export class Agents {
       case 'Stop': case 'StopFailure': {
         // A background subagent may still be using Studio; Claude stops again after it.
         if (!input?.background_tasks?.some((t) => ['subagent', 'workflow', 'teammate'].includes(t.type))) this.release(p);
-        if (!p.asking.size) this.#set(p, { state: event === 'Stop' ? 'done' : 'error', activity: event === 'Stop' ? '' : 'Arrêté par une erreur (voir le terminal)' });
+        const limit = event === 'StopFailure' && p.model !== CHATGPT && input && await limitOf(input) || undefined;
+        if (!this.panes.has(p.id)) return; // closed meanwhile
+        if (!p.asking.size) this.#set(p, { state: event === 'Stop' ? 'done' : 'error', activity: event === 'Stop' ? '' : limit ? backAt(limit.until) : 'Arrêté par une erreur (voir le terminal)', limit });
         this.#flushSoon(p);
         this.onDone(this.projects.get(p.projectId), p);
         return;

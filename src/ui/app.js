@@ -1,15 +1,17 @@
-import { h, fill, icon, button, call, toast, modal, confirmBox, promptBox, menu, cube, ago } from './util.js';
+import { h, fill, icon, button, call, toast, modal, confirmBox, promptBox, menu, cube, ago, fileUrl } from './util.js';
 import * as agentsUI from './agents.js';
 import { mountAssets, mountAtelier, mountLibrary } from './assets.js';
 import { mountGame, mountMap, mountNotes, mountHistory } from './game.js';
+import { thumbnail } from './viewer.js';
+import { MODELS } from './models.js';
+import { NEWS } from './news.js';
 
 export const S = { projects: [], presets: [], accounts: [], settings: {}, tools: {}, roles: {}, jobs: {}, open: [], current: null, section: 'agents', panel: null, holders: {}, reviews: {}, update: { state: 'aucune' } };
 const SECTIONS = { agents: ['Agents', 'agents'], atelier: ['Atelier', 'atelier'], assets: ['Assets', 'assets'], jeu: ['Mon jeu', 'jeu'], carte: ['Carte', 'carte'] };
 const PANELS = { biblio: ['Bibliothèque', 'biblio', mountLibrary], notes: ['Notes', 'notes', mountNotes], historique: ['Historique', 'historique', mountHistory] };
 const MOUNT = { agents: agentsUI.mount, atelier: mountAtelier, assets: mountAssets, jeu: mountGame, carte: mountMap };
 export const MODES = { '': 'Mes réglages habituels', manual: 'Demander à chaque fois', acceptEdits: 'Modifier les fichiers sans demander', auto: 'Automatique (l’IA juge)', plan: 'Plan d’abord', bypassPermissions: 'Ne rien demander (risqué)' };
-// Aliases, not versions: Claude Code resolves each one to its latest model.
-export const MODELS = { opus: 'Opus (toujours le dernier)', fable: 'Fable', sonnet: 'Sonnet', haiku: 'Haiku', '': 'Réglage de Claude Code', chatgpt: 'ChatGPT' };
+export { MODELS };
 export const BY_ROLE = 'role'; // in a list of models: each role keeps the one set for it
 export const modelOf = (role) => (S.roles[role]?.visual ? S.settings.visualModel : S.settings.model);
 /** A list of the Claude accounts, once there are several. */
@@ -80,6 +82,7 @@ export function go(id, section = S.section) {
 /** Opens a project's tab, without going to it. */
 async function join(id) {
   const { panes, holder } = await call('openProject', id);
+  if (!S.projects.some((p) => p.id === id)) S.projects = await call('projects'); // just made from a phone
   if (S.open.includes(id)) return; // opened here and from a phone at once
   S.holders[id] = holder;
   agentsUI.load(id, panes);
@@ -133,7 +136,7 @@ function home() {
   ].filter(Boolean);
   const web = (label, key) => h('button.link', { onclick: () => call('link', key) }, label);
   fill(main, h('div.home', {},
-    h('div.row.between', {}, brand('big'), h('div.row.links', {}, web('Documentation', 'doc'), web('Nouveautés', 'versions'), web('buildwithorigin.fr', 'site'))),
+    h('div.row.between', {}, brand('big'), h('div.row.links', {}, web('Documentation', 'doc'), h('button.link', { onclick: () => news(NEWS) }, 'Nouveautés'), web('buildwithorigin.fr', 'site'))),
     h('div.row.between', {}, h('h2', {}, 'Projets'), h('div.row', {}, button('Ouvrir un dossier', 'folder', addProject), button('Nouveau projet', 'plus', newProject, 'primary'))),
     missing.length > 0 && h('section.notice', {}, h('h2', {}, 'Il manque des outils'), missing.map(([n, why, key]) => h('div.row.between', {}, h('div', {}, h('strong', {}, n), h('span.muted', {}, ` ${why}`)), button('Installer', 'link', () => call('link', key)))), button('Vérifier à nouveau', 'redo', async () => { S.tools = await call('detectTools'); draw(); })),
     S.tools.rojo && !S.tools.rojoPlugin && h('section.notice', {}, h('div.row.between', {}, h('div', {}, h('strong', {}, 'Plugin Rojo absent de Studio'), h('span.muted', {}, ' Il reçoit le code dans Studio.')), button('Installer le plugin', 'plus', async () => { S.tools = await call('installRojoPlugin'); toast('Plugin installé. Redémarre Roblox Studio.'); draw(); }))),
@@ -147,8 +150,10 @@ function home() {
       : h('div.empty', {}, cube('bwo', 96), h('h2', {}, 'Aucun projet pour l’instant'), h('p.muted', {}, 'Crée un jeu à partir du modèle, ou ouvre le dossier d’un jeu existant.'))));
   return {};
 }
+const news = (list) => modal((close) => [h('h2', {}, 'Nouveautés'), h('div.news', {}, list.map((n) => h('section', {}, h('h3', {}, `Version ${n.version}`), h('ul', {}, n.items.map((t) => h('li', {}, t)))))), h('div.row.end', {}, button('Compris', null, () => close(), 'primary'))]);
 async function refresh() { S.projects = await call('projects'); draw(); }
 
+export { settings };
 async function newProject() {
   const name = await promptBox('Nouveau projet', 'Nom du jeu', '', 'Créer');
   if (!name) return;
@@ -284,6 +289,8 @@ window.bwo.on((type, d) => {
   if (type === 'pane') { if (S.open.includes(d.projectId)) { agentsUI.onPane(d); drawTopbar(); } }
   if (type === 'paneGone') { agentsUI.onGone(d); drawTopbar(); }
   if (type === 'holder') S.holders[d.projectId] = d.holder;
+  if (type === 'draw') return thumbnail(fileUrl(d.from, d.asset, Date.now()), d.kind).then((data) => window.bwo.call('drawn', d.id, data));
+  if (type === 'projects') return call('projects').then((l) => { S.projects = l; if (!S.current) draw(); });
   if (type === 'phone') return reloadPhone?.();
   if (type === 'opened') return S.open.includes(d.projectId) || join(d.projectId);
   if (type === 'update') { S.update = d; drawLoading(); drawTopbar(); }
@@ -295,3 +302,4 @@ window.bwo.on((type, d) => {
 Object.assign(S, await call('init'));
 drawLoading();
 draw();
+if (S.newsAfter !== undefined) news(NEWS.slice(0, Math.max(1, NEWS.findIndex((n) => n.version === S.newsAfter))));

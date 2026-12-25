@@ -6,6 +6,9 @@ import path from 'node:path';
 import { Projects } from '../src/main/projects.js';
 import { Link, SECRET, newSecret, roomOf } from '../src/phone/link.js';
 import { phoneCommands } from '../src/main/phone.js';
+import { register } from '../src/main/assets.js';
+import { limitOf, backAt, takeOver } from '../src/main/limit.js';
+import { NEWS } from '../src/ui/news.js';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bwo-')));
 const template = path.join(import.meta.dirname, '../template');
@@ -48,7 +51,7 @@ test('phone: a message never answers a question it was not written for', async (
   t.after(() => agents.panes.clear());
   const written = [], pane = { id: 'p1', projectId: project.id, type: 'claude', name: 'A', state: 'waiting', started: true, queue: [], asking: new Set(), pty: { write: (d) => written.push(d) } };
   agents.panes.set('p1', pane);
-  const does = phoneCommands({ version: '1', projects, agents, open: (id) => opened.push(id), startAgent: (o) => started.push(o), resumeAgent() {} });
+  const does = phoneCommands({ version: '1', projects, agents, open: (id) => opened.push(id), api: { startAgent: (o) => started.push(o), hasChatgpt: () => false, verdict: (...a) => { judged.push(a); return 0; } }, picture: (_p, a) => a.path }), judged = [];
   assert.throws(() => does.say('p1', '1 chose à changer', false));
   assert.deepEqual(written, []);
   assert.equal(does.say('p1', 'oui\x1b[201~\r\n', true), 'tapé'); // no key hidden in the text, and no Enter
@@ -60,7 +63,41 @@ test('phone: a message never answers a question it was not written for', async (
   assert.equal(does.say('p1', 'plus tard', false), 'en attente');
   assert.throws(() => does.start(project.id, 'terminal', 'dir'));
   does.start(project.id, 'code', ' Fais un saut ');
-  assert.deepEqual([opened, started], [[project.id], [{ projectId: project.id, role: 'code', prompt: 'Fais un saut' }]]);
+  assert.deepEqual([opened, started], [[project.id], [{ projectId: project.id, role: 'code', prompt: 'Fais un saut', model: undefined, account: undefined }]]);
+  assert.throws(() => does.start(project.id, 'code', 'x', { model: 'constructor' }));
+
+  // Only what waits for an answer can be seen and judged.
+  for (const f of ['a', 'b']) { fs.mkdirSync(path.join(project.dir, 'art/icones'), { recursive: true }); fs.writeFileSync(path.join(project.dir, `art/icones/${f}.png`), f); }
+  register(project, 'art/icones/a.png', { status: 'review', question: 'Bien ?', agentId: 'p1' }); register(project, 'art/icones/b.png', {});
+  assert.deepEqual(does.init().projects[0].reviews.map((a) => a.path), ['art/icones/a.png']);
+  assert.equal(does.picture(project.id, 'art/icones/a.png'), 'art/icones/a.png');
+  for (const bad of ['art/icones/b.png', '../x.png', 'default.project.json']) { assert.throws(() => does.picture(project.id, bad)); assert.throws(() => does.verdict(project.id, bad, true)); }
+  does.verdict(project.id, 'art/icones/a.png', 'oui', ' plus rouge ');
+  assert.deepEqual(judged, [[project.id, ['art/icones/a.png'], true, 'plus rouge']]);
+});
+
+test('usage limit: told apart from other errors, with its end; the task goes on without the tools’ output', async () => {
+  const soon = (Math.floor(Date.now() / 1000) + 3600) * 1000, file = path.join(tmp(), 't.jsonl'), line = (type, content, more) => JSON.stringify({ type, message: { content }, ...more });
+  const hit = line('assistant', [{ type: 'text', text: 'You\'ve hit your 5-hour limit' }], { isApiErrorMessage: true, apiError: 'usage_limit_reached', quotaLimits: { resetsAt: soon / 1000 } });
+  const talk = [line('user', 'Fais un coffre'), line('user', '<command-name>/clear</command-name>'), line('assistant', [{ type: 'text', text: 'Je commence' }, { type: 'tool_use', input: 'SECRET' }]), line('user', [{ type: 'tool_result', content: 'SECRET' }]), line('assistant', [{ type: 'text', text: 'ailleurs' }], { isSidechain: true })];
+  fs.writeFileSync(file, [...talk, hit, '{ coupé'].join('\n'));
+  assert.deepEqual(await limitOf({ error: 'rate_limit', transcript_path: file }), { until: soon });
+  assert.equal(await limitOf({ error: 'server_error', transcript_path: file }), null);
+  fs.writeFileSync(file, [hit, ...talk].join('\n')); // an older limit, now over
+  assert.equal(await limitOf({ error: 'rate_limit', transcript_path: file, last_assistant_message: 'API Error: Rate limit reached' }), null);
+  assert.deepEqual(await limitOf({ error: 'rate_limit', last_assistant_message: 'You\'ve hit your weekly limit · resets Dec 15' }), { until: null });
+  const text = takeOver(file, ['et en bois']);
+  for (const kept of ['Utilisateur : Fais un coffre', 'Agent : Je commence', 'et en bois']) assert.ok(text.includes(kept), kept);
+  for (const left of ['SECRET', 'clear', 'ailleurs', 'hit your']) assert.ok(!text.includes(left), left);
+  fs.writeFileSync(file, [line('user', 'Le but'), line('assistant', 'x'.repeat(50000)), line('user', 'La fin')].join('\n'));
+  const long = takeOver(file);
+  assert.ok(long.length < 10500 && long.includes('Le but') && long.includes('La fin'));
+  assert.match(backAt(new Date(2026, 11, 26, 9, 5).getTime(), new Date(2026, 11, 25)), /samedi 26 décembre à 09:05$/);
+});
+
+test('every release tells what it changes', () => {
+  const { version } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../package.json'), 'utf8'));
+  assert.ok(NEWS.some((n) => n.version === version && n.items.length), `src/ui/news.js ne dit rien de la version ${version}`);
 });
 
 test('phone: a terminal is lent at the phone’s size, drawn as it is, then given back', async (t) => {

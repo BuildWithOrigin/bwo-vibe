@@ -56,7 +56,7 @@ export function thumbnail(url, kind) {
 function studioShot() {
   if (!shot) {
     const renderer = makeRenderer(true);
-    renderer.setSize(320, 320, false);
+    renderer.setSize(640, 640, false); // also shown full width on a phone
     shot = { renderer, scene: lit(renderer), camera: new THREE.PerspectiveCamera(32, 1, 0.1, 100) };
   }
   return shot;
@@ -73,7 +73,7 @@ async function drawModel(url) {
 }
 async function drawVfx(url) {
   const { renderer, camera } = studioShot();
-  const fx = new Effect(await (await fetch(url)).json(), url, 320);
+  const fx = new Effect(await (await fetch(url)).json(), url, 640);
   await fx.ready;
   const scene = new THREE.Scene();
   scene.add(fx.group);

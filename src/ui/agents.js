@@ -1,7 +1,7 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { h, fill, icon, button, call, toast, menu, promptBox, confirmBox } from './util.js';
-import { S, MODES, MODELS, BY_ROLE, modelOf, maker, accountSelect, select, draw, go } from './app.js';
+import { S, MODES, MODELS, BY_ROLE, modelOf, maker, accountSelect, select, draw, go, settings } from './app.js';
 
 const STATES = { idle: 'Prêt', working: 'Au travail', waiting: 'Attend ta réponse', done: 'Terminé', interrupted: 'Interrompu', error: 'Erreur', exited: 'Arrêté', paused: 'En pause', shell: 'Terminal' };
 const THEME = { background: '#14110f', foreground: '#eee6de', cursor: '#ff7a1a', cursorAccent: '#14110f', selectionBackground: '#6b3a14', black: '#27201b', brightBlack: '#8a7a6c', red: '#ff7b72', green: '#8fd460', yellow: '#e8c35a', blue: '#79b8ff', magenta: '#d2a8ff', cyan: '#6fd6d0', white: '#eee6de' };
@@ -140,14 +140,14 @@ export function mount(body, p) {
     if (!el) return;
     const holds = S.holders[p.id]?.id === pane.id;
     // Rebuilt only when needed: a button replaced under the mouse misses its click.
-    const key = JSON.stringify([pane.state, pane.mission, pane.name, holds, st.max, !!pane.lent]);
+    const key = JSON.stringify([pane.state, pane.mission, pane.name, holds, st.max, !!pane.lent, !!pane.limit]);
     if (el.key === key) { const a = el.querySelector('.activity'); a.title = pane.activity ?? ''; a.textContent = pane.activity || STATES[pane.state]; return; }
     el.key = key;
     if (pane.state !== 'done') st.seen.delete(pane.id);
     el.parentElement.dataset.state = pane.state;
     el.parentElement.classList.toggle('seen', st.seen.has(pane.id));
     fill(el, h('i.dot'), h('strong', {}, pane.mission || pane.name), pane.mission && h('small', {}, pane.name), pane.account && h('small.account', { title: 'Compte Claude' }, S.accounts.find((a) => a.id === pane.account)?.name), h('span.activity', { title: pane.activity ?? '' }, pane.activity || STATES[pane.state]),
-      ['waiting', 'done', 'error'].includes(pane.state) && h('b.state', {}, STATES[pane.state]), holds && h('b.state.studio', {}, 'Studio'),
+      ['waiting', 'done', 'error'].includes(pane.state) && h('b.state', {}, pane.limit ? 'Limite atteinte' : STATES[pane.state]), pane.limit && button('Continuer avec…', 'redo', (e) => handOver(e.currentTarget, pane), 'tiny'), holds && h('b.state.studio', {}, 'Studio'),
       pane.lent && button('Sur le téléphone : reprendre ici', null, () => call('takeBack', pane.id), 'tiny'),
       button('', 'max', () => { st.max = st.max === pane.id ? null : pane.id; draw(); }, 'ghost tiny', { title: st.max === pane.id ? 'Réduire' : 'Agrandir' }),
       button('', 'dots', (e) => menu(e.currentTarget, [
@@ -160,6 +160,11 @@ export function mount(body, p) {
         await call('closeAgent', p.id, pane.id); draw();
       }, 'ghost tiny', { title: `Fermer ${pane.name}` }));
   };
+  function handOver(anchor, pane) {
+    const to = (name, ic, id) => [name, ic, async () => { onPane(await call('handOver', p.id, pane.id, id)); draw(); }];
+    const others = S.accounts.length ? [{ id: '', name: 'Compte principal' }, ...S.accounts].filter((a) => a.id !== (pane.account ?? '')) : [];
+    menu(anchor, [...others.map((a) => to(`Le compte « ${a.name} »`, 'agents', a.id)), S.tools.codex && to('ChatGPT', 'agents', 'chatgpt'), ['Brancher un autre compte…', 'plus', settings]]);
+  }
   async function resume(pane) { dropTerm(pane.id); onPane(await call('resumeAgent', p.id, pane.id)); draw(); }
 
   // Session tabs, on the left of the project header.

@@ -12,6 +12,7 @@ export class Projects {
     this.file = path.join(userData, 'etat.json');
     this.template = template;
     this.state = readJson(this.file, {});
+    this.isNew = !this.state.projects; // first start on this computer
     this.state.projects ??= [];
     this.state.presets ??= [];
     this.state.accounts ??= []; // Claude accounts besides the main one: { id, name }
