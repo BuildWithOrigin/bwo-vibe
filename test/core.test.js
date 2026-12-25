@@ -11,6 +11,7 @@ import { Projects, slug } from '../src/main/projects.js';
 import { studioFor } from '../src/main/studio.js';
 import { History } from '../src/main/history.js';
 import { detectTools, run } from '../src/main/tools.js';
+import { ROLES, KIND_JOBS, briefing } from '../src/main/roles.js';
 import { startServer, serverInfo } from '../src/main/server.js';
 import { Simulation, sample } from '../src/ui/vfxsim.js';
 
@@ -29,6 +30,20 @@ test('asset kinds follow folders and extensions', () => {
   const cases = { 'art/miniatures/a.png': 'miniature', 'art/icones/a.png': 'icone', 'art/silicone.png': 'icone', 'art/x.png': 'image', 'art/modeles/a.glb': 'modele', 'art/animations/a.glb': 'animation', 'src/shared/vfx/Boom.json': 'vfx', 'x/boom.vfx.json': 'vfx', 'art/interfaces/shop.html': 'interface', 'docs/a.html': null, 'default.project.json': null, 'a.wav': 'son' };
   delete cases['art/silicone.png'];
   for (const [p, k] of Object.entries(cases)) assert.equal(kindOf(p), k, p);
+});
+
+test('ChatGPT gets the visual work, Claude keeps the code and the 3D', () => {
+  const visual = Object.keys(KIND_JOBS).filter((k) => ROLES[KIND_JOBS[k].role].visual);
+  assert.deepEqual(visual, ['charte', 'miniature', 'icone', 'image', 'interface']);
+  const brief = (role, chatgpt) => briefing({ role, project: { name: 'Jeu' }, blender: 'blender.exe', chatgpt });
+  assert.match(brief('interface', true), /image_gen[\s\S]*Ne code pas l’interface en Luau/);
+  assert.match(brief('interface', false), /Ne code pas l’interface en Luau/);
+  assert.doesNotMatch(brief('graphiste', true), /Exporte en GLB/);
+  assert.match(brief('artiste3d', false), /Exporte en GLB/);
+  assert.match(brief('code', false), /ChatGPT le fait mieux/);
+  assert.doesNotMatch(brief('graphiste', false), /ChatGPT le fait mieux/);
+  for (const role in ROLES) assert.match(brief(role, false), /notes\/charte-graphique\.md/);
+  for (const p of ['art/charte/charte.html', 'art/charte/v1/charte.html']) assert.equal(kindOf(p), 'charte');
 });
 
 test('revisions, verdicts and published ids follow the content', () => {

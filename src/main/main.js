@@ -9,7 +9,7 @@ import { startServer } from './server.js';
 import { makeToolset, publishImage, captureStudio, linkedStudio } from './toolset.js';
 import { detectTools, tools, run } from './tools.js';
 import { handler } from './protocol.js';
-import { ROLES, KIND_JOBS, jobPrompt } from './roles.js';
+import { ROLES, KIND_JOBS, CHARTE, jobPrompt } from './roles.js';
 import { inside, slash } from './store.js';
 import { readMap } from './map.js';
 import * as assets from './assets.js';
@@ -75,8 +75,18 @@ const noteFile = (id, name) => {
 };
 
 /** Looks for the agent's program again when it is missing: it may just have been installed. */
-async function findAgent(model = projects.state.settings.model) {
+async function findAgent(model) {
   if (model === CHATGPT ? !codexReady() : !tools.claude) emit('tools', await detectTools(true));
+}
+
+/** The model asked for, or the one set for this kind of role. */
+async function modelFor(role, asked) {
+  const s = projects.state.settings;
+  const model = asked ?? (ROLES[role]?.visual ? s.visualModel : s.model);
+  await findAgent(model);
+  if (asked !== undefined || model !== CHATGPT || codexReady() || !tools.claude) return model;
+  emit('toast', { text: 'Codex est absent ou trop ancien : Claude s’en charge à la place de ChatGPT.' });
+  return s.model === CHATGPT ? 'opus' : s.model;
 }
 
 /** Everything the interface can ask for. */
@@ -87,8 +97,8 @@ const api = {
   copy: (text) => clipboard.writeText(String(text)),
   pasteText: () => clipboard.readText(),
   saveSettings: (s) => {
-    const { projectsDir, model, mode, fontSize, theme } = { ...projects.state.settings, ...s };
-    projects.state.settings = { projectsDir, model, mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: theme === 'sombre' ? 'sombre' : 'clair' };
+    const { projectsDir, model, visualModel, mode, fontSize, theme } = { ...projects.state.settings, ...s };
+    projects.state.settings = { projectsDir, model, visualModel, mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: theme === 'sombre' ? 'sombre' : 'clair' };
     projects.save();
     win.setTitleBarOverlay(BAR[projects.state.settings.theme]);
     return projects.state.settings;
@@ -121,7 +131,7 @@ const api = {
   },
   closeProject,
 
-  startAgent: async (opts) => { if (opts.type !== 'terminal') await findAgent(opts.model); return agents.start(opts); },
+  startAgent: async (opts) => agents.start(opts.type === 'terminal' ? opts : { ...opts, model: await modelFor(opts.role, opts.model) }),
   resumeAgent: async (projectId, paneId) => { await findAgent(projects.get(projectId).panes.find((p) => p.id === paneId)?.model); return agents.resume(projectId, paneId); },
   closeAgent: (projectId, paneId) => agents.close(projectId, paneId),
   pauseProject: (id) => agents.pause(id),
@@ -133,7 +143,7 @@ const api = {
     if (!KIND_JOBS[kind]) throw new Error('Outil inconnu');
     description = String(description).trim();
     if (!description) throw new Error('Décris ce que tu veux.');
-    await findAgent(model);
+    model = await modelFor(KIND_JOBS[kind].role, model);
     const files = refs.map((r) => (path.isAbsolute(r) ? r : assets.normalize(project, r)));
     return agents.start({ projectId, role: KIND_JOBS[kind].role, tab: 'atelier', name: `Atelier ${KIND_JOBS[kind].label}`, model, mode, prompt: jobPrompt(kind, description, variants, files), job: { kind, description: description.slice(0, 2000), at: Date.now() } });
   },
@@ -191,19 +201,36 @@ const api = {
   copyInto: (id, file) => {
     const project = projects.get(id);
     const kind = assets.kindOf(slash(file)) ?? (() => { throw new Error(`Type de fichier non pris en charge : ${path.basename(file)}`); })();
-    const folder = { modele: 'modeles', animation: 'animations', son: 'sons', miniature: 'miniatures', icone: 'icones', video: 'videos', interface: 'interfaces' }[kind] ?? 'images';
+    const folder = { modele: 'modeles', animation: 'animations', son: 'sons', miniature: 'miniatures', icone: 'icones', video: 'videos', interface: 'interfaces', charte: 'charte' }[kind] ?? 'images';
     const { name, ext } = path.parse(file);
     const dir = kind === 'vfx' ? 'src/shared/vfx' : `art/${folder}`;
     let rel = `${dir}/${name}${ext}`;
-    for (let i = 2; fs.existsSync(inside(project.dir, rel)); i++) rel = `${dir}/${name}-${i}${ext}`;
-    fs.mkdirSync(path.dirname(inside(project.dir, rel)), { recursive: true });
-    fs.copyFileSync(file, inside(project.dir, rel));
+    if (['interface', 'charte'].includes(kind)) {
+      // A page comes with its pictures (folder) and its notes (.md) of the same name; its links need that name kept.
+      const parts = [ext, '.md', ''], at = (d, p) => inside(project.dir, `${d}/${name}${p}`);
+      let to = dir;
+      for (let i = 2; parts.some((p) => fs.existsSync(at(to, p))); i++) to = `${dir}/${name}-${i}`;
+      for (const p of parts) { const from = path.join(path.dirname(file), name + p); if (fs.existsSync(from)) fs.cpSync(from, at(to, p), { recursive: true }); }
+      rel = `${to}/${name}${ext}`;
+    } else {
+      for (let i = 2; fs.existsSync(inside(project.dir, rel)); i++) rel = `${dir}/${name}-${i}${ext}`;
+      fs.mkdirSync(path.dirname(inside(project.dir, rel)), { recursive: true });
+      fs.copyFileSync(file, inside(project.dir, rel));
+    }
     assets.register(project, rel, { kind, status: 'validated', agent: 'Toi', fresh: false });
     changed(id);
     return rel;
   },
   library: (exceptId) => projects.list().filter((p) => p.id !== exceptId && !p.missing).flatMap((p) => assets.listAssets(p).slice(0, 200).map((a) => ({ ...a, projectId: p.id, project: p.name }))),
-  copyFromLibrary: (toId, fromId, rel) => api.copyInto(toId, inside(projects.get(fromId).dir, rel)),
+  copyFromLibrary: (toId, fromId, rel) => {
+    const copied = api.copyInto(toId, inside(projects.get(fromId).dir, rel));
+    const [from, to] = [fromId, toId].map((id) => inside(projects.get(id).dir, CHARTE));
+    if (assets.kindOf(rel) === 'charte' && fs.existsSync(from)) { // the rules the agents follow
+      if (fs.existsSync(to)) emit('toast', { text: `Ce projet a déjà ses règles dans ${CHARTE} : elles sont gardées.` });
+      else { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); }
+    }
+    return copied;
+  },
   readText: (id, rel) => {
     const file = inside(projects.get(id).dir, rel);
     if (fs.statSync(file).size > 2e6) throw new Error('Fichier trop gros pour être affiché.');

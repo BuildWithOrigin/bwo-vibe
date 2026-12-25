@@ -15,7 +15,7 @@ export class Projects {
     this.state.projects ??= [];
     this.state.presets ??= [];
     this.state.forgotten ??= {}; // folder -> id, so that a project added again finds its history
-    this.state.settings = { projectsDir: path.join(documents, 'BWO Vibe'), model: 'opus', mode: '', fontSize: 13, theme: 'clair', ...this.state.settings };
+    this.state.settings = { projectsDir: path.join(documents, 'BWO Vibe'), model: 'opus', visualModel: 'chatgpt', mode: '', fontSize: 13, theme: 'clair', ...this.state.settings };
   }
   save() { writeJson(this.file, this.state); }
   get(id) {

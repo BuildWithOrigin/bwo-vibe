@@ -8,7 +8,7 @@ export const SKIP = new Set(['node_modules', '.git', 'build', 'dist', 'Packages'
 const MAX_FILES = 20000;
 const MAX_REVISION = 60e6;
 
-export const KINDS = ['miniature', 'icone', 'image', 'modele', 'vfx', 'interface', 'animation', 'son', 'video'];
+export const KINDS = ['miniature', 'icone', 'image', 'modele', 'vfx', 'interface', 'charte', 'animation', 'son', 'video'];
 
 /** Kind of asset for a project-relative path, or null when the file is not an asset. */
 export function kindOf(rel) {
@@ -17,6 +17,7 @@ export function kindOf(rel) {
   if (/\.(glb|gltf|fbx|obj)$/.test(p)) return /(^|\/)anim/.test(p) ? 'animation' : 'modele';
   if (/\.(wav|mp3|ogg|flac)$/.test(p)) return 'son';
   if (/\.(mp4|webm)$/.test(p)) return 'video';
+  if (/(^|\/)chartes?\/.*\.html$/.test(p)) return 'charte';
   if (/\.html$/.test(p)) return /(^|\/)(interfaces?|ui|ecrans?|hud)\//.test(p) ? 'interface' : null;
   if (/\.(png|jpe?g|webp|gif|svg)$/.test(p)) {
     if (/miniature|thumbnail|banni[eè]re|banner/.test(p)) return 'miniature';

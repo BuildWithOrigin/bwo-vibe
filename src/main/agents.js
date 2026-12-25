@@ -27,6 +27,7 @@ const VERBS = { Read: 'Lit', Write: 'Écrit', Edit: 'Modifie', apply_patch: 'Mod
 export function describeTool(name, input = {}) {
   if (studioTool(name, input)) return 'Travaille dans Studio';
   const file = input.file_path ? ` ${path.basename(input.file_path)}` : '';
+  if (/imagegen$/.test(name)) return 'Génère une image';
   return VERBS[name] ? VERBS[name] + file : null;
 }
 

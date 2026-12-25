@@ -1,9 +1,9 @@
 import { h, fill, icon, button, call, toast, confirmBox, fileUrl, ago } from './util.js';
-import { S, MODES, MODELS, select, draw, go } from './app.js';
+import { S, MODES, MODELS, modelOf, select, draw, go } from './app.js';
 import { viewer, thumbnail } from './viewer.js';
 import * as agentsUI from './agents.js';
 
-const KIND = { miniature: 'Miniatures', icone: 'Icônes', image: 'Images', modele: 'Modèles 3D', vfx: 'Effets VFX', interface: 'Interfaces', animation: 'Animations', son: 'Sons', video: 'Vidéos' };
+const KIND = { miniature: 'Miniatures', icone: 'Icônes', image: 'Images', modele: 'Modèles 3D', vfx: 'Effets VFX', interface: 'Interfaces', charte: 'Charte graphique', animation: 'Animations', son: 'Sons', video: 'Vidéos' };
 const STATUS = { draft: 'Brouillon', review: 'À valider', validated: 'Validé', refused: 'À refaire' };
 const DEVICES = { Ordinateur: [1280, 720], Téléphone: [844, 390], Tablette: [1180, 820] };
 const url = (id, a) => fileUrl(id, a.path, a.mtime);
@@ -38,7 +38,7 @@ function bigPreview(id, a) {
   if (['miniature', 'icone', 'image'].includes(a.kind)) box.append(h('img', { src: url(id, a), alt: a.name }));
   else if (a.kind === 'video') box.append(h('video', { src: url(id, a), controls: true }));
   else if (a.kind === 'son') box.append(icon('son', 72), h('audio', { src: url(id, a), controls: true }));
-  else if (a.kind === 'interface') {
+  else if (['interface', 'charte'].includes(a.kind)) {
     const frame = h('iframe', { sandbox: 'allow-scripts', src: url(id, a), title: a.name }), screen = h('div.screen', {}, frame), stage = h('div.stage', {}, screen);
     let size = DEVICES.Ordinateur;
     const fit = () => {
@@ -114,6 +114,7 @@ export function mountAssets(body, p) {
         }, '', { disabled: a.status !== 'validated', title: a.status === 'validated' ? '' : 'Valide d’abord cette image' }),
         a.robloxId && button(a.robloxId, 'link', () => { call('copy', a.robloxId); toast('Identifiant copié'); }),
         ['modele', 'animation'].includes(a.kind) && button('Faire importer dans Studio', 'upload', () => agentsUI.add(p.id, { role: 'artiste3d', prompt: `Importe ${a.path} dans la place Roblox Studio de ce projet : charge d’abord la compétence rbx-import-asset avec get_roblox_skill, puis vérifie le résultat avec une capture.` })),
+        a.kind === 'interface' && button('Faire coder l’interface', 'agents', () => agentsUI.add(p.id, { role: 'code', prompt: `Code en Luau l’interface de la maquette ${a.path}, à l’identique. Lis la maquette, ses images et, s’il existe, le fichier .md du même nom. Publie ses images avec publish_image (si une image n’est pas validée, demande à l’utilisateur de la valider dans l’onglet Assets ; ne la redessine pas), puis utilise UDim2 en échelle et vérifie le rendu sur téléphone.` })),
         button('Exporter', 'link', async () => { if (await call('exportAsset', p.id, a.path)) toast('Fichier exporté'); }), button('Voir dans le dossier', 'folder', () => call('revealAsset', p.id, a.path)),
         button('Supprimer', 'trash', async () => { if (await confirmBox('Supprimer cet asset ?', `${a.path} part à la corbeille de Windows.${a.robloxId ? ' La copie sur Roblox reste en ligne.' : ''}`, 'Supprimer')) { await call('deleteAsset', p.id, a.path); openAsset(null); } }, 'danger')),
         h('section', {}, h('h3', {}, 'Provenance'), h('dl', {}, [['Par', a.agent ?? 'Trouvé dans le projet'], ['Quand', ago(a.createdAt ?? a.mtime)], ['Fichier', a.path], ['Note', a.note]].filter(([, v]) => v).map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])), a.prompt && h('details', {}, h('summary', {}, 'Demande d’origine'), h('p.muted', {}, a.prompt))),
@@ -124,11 +125,11 @@ export function mountAssets(body, p) {
 }
 
 // --- Workshop --------------------------------------------------------------------------------------------
-const PLACEHOLDER = { miniature: 'Un chevalier minuscule face à un dragon géant au bord d’un volcan, titre « DRAGON RUSH »', icone: 'La tête du dragon, gueule ouverte, fond orange', image: 'Une texture de mousse stylisée qui se répète', modele: 'Un coffre au trésor low-poly en bois avec des ferrures dorées', animation: 'Le coffre s’ouvre avec un petit rebond', vfx: 'Une explosion de confettis avec un éclat blanc au centre', interface: 'Une boutique avec 6 objets, un onglet Robux et un bouton fermer', son: 'Un « ding » doux quand on ramasse une pièce' };
+const PLACEHOLDER = { charte: 'Un jeu de dragons coloré et drôle, pour les 8-14 ans, dans un monde de volcans', miniature: 'Un chevalier minuscule face à un dragon géant au bord d’un volcan, titre « DRAGON RUSH »', icone: 'La tête du dragon, gueule ouverte, fond orange', image: 'Une texture de mousse stylisée qui se répète', modele: 'Un coffre au trésor low-poly en bois avec des ferrures dorées', animation: 'Le coffre s’ouvre avec un petit rebond', vfx: 'Une explosion de confettis avec un éclat blanc au centre', interface: 'Une boutique avec 6 objets, un onglet Robux et un bouton fermer', son: 'Un « ding » doux quand on ramasse une pièce' };
 
 export function mountAtelier(body, p) {
   fill(document.getElementById('head-left'));
-  const memo = S.atelier ??= {}, m = memo[p.id] ??= { text: {}, refs: [], variants: 1 };
+  const memo = S.atelier ??= {}, m = memo[p.id] ??= { text: {}, models: {}, refs: [], variants: 1 };
   S.tool ??= 'miniature';
   let list = [], dead = false;
   const results = h('div.scroll'), bar = h('form.composer');
@@ -156,12 +157,12 @@ export function mountAtelier(body, p) {
     const text = h('textarea', { rows: 2, placeholder: `Ex. : ${PLACEHOLDER[S.tool]}`, 'aria-label': 'Description', oninput: (e) => { m.text[S.tool] = e.target.value; }, onkeydown: (e) => { if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); bar.requestSubmit(); } } });
     text.value = m.text[S.tool] ?? '';
     fill(bar, ...[m.refs.length > 0 && h('div.row', {}, m.refs.map((r) => h('span.chip', { title: r }, r.split(/[\\/]/).pop(), button('', 'x', () => { m.refs = m.refs.filter((x) => x !== r); drawBar(); }, 'ghost tiny', { title: 'Retirer' })))), text,
-      h('div.row.between', {}, h('div.row', {}, select({ 1: '1 version', 2: '2 variantes', 3: '3 variantes', 4: '4 variantes', 6: '6 variantes' }, String(m.variants), (v) => { m.variants = +v; }, 'Variantes'), select(MODELS, m.model ?? S.settings.model, (v) => { m.model = v; }, 'Modèle'), select(MODES, m.mode ?? S.settings.mode, (v) => { m.mode = v; }, 'Permissions')),
+      h('div.row.between', {}, h('div.row', {}, select({ 1: '1 version', 2: '2 variantes', 3: '3 variantes', 4: '4 variantes', 6: '6 variantes' }, String(m.variants), (v) => { m.variants = +v; }, 'Variantes'), select(MODELS, m.models[S.tool] ?? modelOf(S.jobs[S.tool].role), (v) => { m.models[S.tool] = v; }, 'Modèle'), select(MODES, m.mode ?? S.settings.mode, (v) => { m.mode = v; }, 'Permissions')),
         h('button.btn.primary', { type: 'submit' }, icon('atelier'), 'Créer'))].filter(Boolean));
   }
   bar.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const pane = await call('runJob', p.id, { kind: S.tool, description: m.text[S.tool] ?? '', variants: m.variants, refs: m.refs, model: m.model, mode: m.mode });
+    const pane = await call('runJob', p.id, { kind: S.tool, description: m.text[S.tool] ?? '', variants: m.variants, refs: m.refs, model: m.models[S.tool], mode: m.mode });
     agentsUI.onPane(pane);
     m.text[S.tool] = ''; m.refs = [];
     drawBar(); paint();

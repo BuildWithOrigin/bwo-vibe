@@ -1,7 +1,7 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { h, fill, icon, button, call, toast, menu, promptBox, confirmBox } from './util.js';
-import { S, MODES, MODELS, select, draw, go } from './app.js';
+import { S, MODES, MODELS, BY_ROLE, modelOf, maker, select, draw, go } from './app.js';
 
 const STATES = { idle: 'Prêt', working: 'Au travail', waiting: 'Attend ta réponse', done: 'Terminé', interrupted: 'Interrompu', error: 'Erreur', exited: 'Arrêté', paused: 'En pause', shell: 'Terminal' };
 const THEME = { background: '#14110f', foreground: '#eee6de', cursor: '#ff7a1a', cursorAccent: '#14110f', selectionBackground: '#6b3a14', black: '#27201b', brightBlack: '#8a7a6c', red: '#ff7b72', green: '#8fd460', yellow: '#e8c35a', blue: '#79b8ff', magenta: '#d2a8ff', cyan: '#6fd6d0', white: '#eee6de' };
@@ -78,9 +78,10 @@ export async function add(projectId, opts) {
 }
 
 function addMenu(anchor, projectId, model) {
-  const chatgpt = (model ?? S.settings.model) === 'chatgpt';
-  menu(anchor, [...Object.entries(S.roles).map(([k, r]) => [`${r.label} — ${r.hint}`, 'agents', () => add(projectId, { role: k, model })]), null,
-    [chatgpt ? 'Plutôt avec Claude…' : 'Plutôt avec ChatGPT…', 'redo', () => addMenu(anchor, projectId, chatgpt ? 'opus' : 'chatgpt')], ['Terminal PowerShell', 'terminal', () => add(projectId, { type: 'terminal' })]]);
+  const claude = S.settings.model === 'chatgpt' ? 'opus' : S.settings.model;
+  menu(anchor, [...Object.entries(S.roles).map(([k, r]) => [`${r.label} — ${r.hint} · ${maker(model ?? modelOf(k))}`, 'agents', () => add(projectId, { role: k, model })]), null,
+    model !== claude && ['Tout avec Claude…', 'redo', () => addMenu(anchor, projectId, claude)], model !== 'chatgpt' && ['Tout avec ChatGPT…', 'redo', () => addMenu(anchor, projectId, 'chatgpt')],
+    ['Terminal PowerShell', 'terminal', () => add(projectId, { type: 'terminal' })]]);
 }
 export function headActions(p) {
   const live = panesOf(p.id).filter((x) => x.live).length;
@@ -104,19 +105,20 @@ function launcher(p) {
   if (!total()) lasting.counts = { general: 1 };
   async function launch(team) {
     go1.disabled = true;
-    try { for (const t of team) onPane(await call('startAgent', { projectId: p.id, tab: st.tab, model: lasting.model, mode: lasting.mode, ...t })); } finally { draw(); }
+    for (const t of team) { try { onPane(await call('startAgent', { projectId: p.id, tab: st.tab, model: lasting.model, mode: lasting.mode, ...t })); } catch { /* call() showed why; the others still start */ } }
+    draw();
   }
   const cards = Object.entries(S.roles).map(([k, r]) => {
     const n = h('output', {}, String(lasting.counts[k] ?? 0));
     const card = h('div.role', { class: lasting.counts[k] ? 'on' : '' });
     const step = (d) => { lasting.counts[k] = Math.min(6, Math.max(0, (lasting.counts[k] ?? 0) + d)); n.textContent = lasting.counts[k]; card.classList.toggle('on', lasting.counts[k] > 0); paint(); };
-    card.append(h('div', {}, h('strong', {}, r.label), h('small', {}, r.hint)), h('div.stepper', {}, h('button', { onclick: () => step(-1), 'aria-label': `Moins de ${r.label}` }, '−'), n, h('button', { onclick: () => step(1), 'aria-label': `Plus de ${r.label}` }, '+')));
+    card.append(h('div', {}, h('strong', {}, r.label, h('span.maker', {}, maker(lasting.model ?? modelOf(k)))), h('small', {}, r.hint)), h('div.stepper', {}, h('button', { onclick: () => step(-1), 'aria-label': `Moins de ${r.label}` }, '−'), n, h('button', { onclick: () => step(1), 'aria-label': `Plus de ${r.label}` }, '+')));
     return card;
   });
   paint();
   return h('div.launcher', {}, h('h1', {}, 'Compose ton équipe'), h('p.muted', {}, 'Chaque agent, Claude ou ChatGPT, a son propre terminal. Tu lui parles directement.'),
     h('div.roles', {}, cards),
-    h('div.row.center', {}, select(MODELS, lasting.model ?? S.settings.model, (v) => { lasting.model = v; }, 'Modèle'), select(MODES, lasting.mode ?? S.settings.mode, (v) => { lasting.mode = v; }, 'Permissions')),
+    h('div.row.center', {}, select({ [BY_ROLE]: 'Modèle selon le rôle', ...MODELS }, lasting.model ?? BY_ROLE, (v) => { lasting.model = v === BY_ROLE ? undefined : v; draw(); }, 'Modèle'), select(MODES, lasting.mode ?? S.settings.mode, (v) => { lasting.mode = v; }, 'Permissions')),
     h('div.row.center', {}, go1, save),
     S.presets.length > 0 && h('div.presets', {}, h('h3', {}, 'Tes équipes'), S.presets.map((pr, i) => h('div.chip', {}, h('button', { onclick: () => launch(Object.entries(pr.counts).flatMap(([role, n]) => Array(n).fill({ role }))) }, icon('play', 13), pr.name), button('', 'x', async () => { S.presets = await call('savePresets', S.presets.filter((_, j) => j !== i)); draw(); }, 'ghost tiny', { title: `Supprimer l’équipe ${pr.name}` })))));
 }

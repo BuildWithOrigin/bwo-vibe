@@ -2,14 +2,14 @@
 
 L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des jeux Roblox avec plusieurs agents Claude Code ou ChatGPT.
 
-- **Agents** : une équipe de Claude Code et de ChatGPT (Codex), chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, interfaces, miniatures, testeur).
-- **Atelier et assets** : commande une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, valide-le ou demande de le refaire.
+- **Agents** : une équipe de Claude Code et de ChatGPT (Codex), chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, graphiste, interfaces, miniatures, testeur). Claude fait le code, la 3D et les effets ; ChatGPT fait les images, les interfaces et la charte graphique. Tout se change dans les réglages.
+- **Atelier et assets** : commande une charte graphique, une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, valide-le ou demande de le refaire.
 - **Mon jeu** : relie Roblox Studio, envoie le code avec Rojo, lance un test, lis la console.
 - **Carte, notes, historique** : la structure du jeu, tes documents, et un retour en arrière possible.
 
 **[Télécharger](https://github.com/BuildWithOrigin/bwo-vibe/releases/latest/download/BWO-Vibe-Setup.exe)** · [Documentation](https://vibe.buildwithorigin.fr/docs/installation)
 
-Il faut Windows 10 ou 11 (64 bits) et [Claude Code](https://code.claude.com/docs/en/setup) avec un abonnement Claude payant ou un compte Console (le compte gratuit ne suffit pas). Pour des agents ChatGPT, il faut [Codex](https://learn.chatgpt.com/docs/codex/cli) et un compte ChatGPT payant ou une clé API OpenAI ; Claude Code devient alors facultatif. Les mises à jour suivantes se téléchargent toutes seules et s'installent en un clic.
+Il faut Windows 10 ou 11 (64 bits) et [Claude Code](https://code.claude.com/docs/en/setup) avec un abonnement Claude payant ou un compte Console (le compte gratuit ne suffit pas). Pour des agents ChatGPT, il faut [Codex](https://learn.chatgpt.com/docs/codex/cli) et un compte ChatGPT payant (une clé API OpenAI marche aussi, mais sans la génération d'images) ; Claude Code devient alors facultatif. Les mises à jour suivantes se téléchargent toutes seules et s'installent en un clic.
 
 ## Développer
 
