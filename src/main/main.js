@@ -121,12 +121,13 @@ async function onLimit(pane) {
   if (pane.limit) attention(pane, `${pane.name} s’est arrêté`, pane.activity, 'agents');
 }
 
-const WINGET = { codex: 'OpenAI.Codex', rojo: 'Rojo.Rojo', blender: 'BlenderFoundation.Blender', studio: 'Roblox.RobloxStudio', git: 'Git.Git' };
+// The makers' own installers put them where tools.js looks, and Claude Code then keeps itself up to date.
+const OFFICIAL = { claude: 'irm https://claude.ai/install.ps1 | iex', codex: 'irm https://chatgpt.com/codex/install.ps1 | iex' };
+const WINGET = { rojo: 'Rojo.Rojo', blender: 'BlenderFoundation.Blender', studio: 'Roblox.RobloxStudio', git: 'Git.Git' };
 /** Installs a tool in a window the user can follow, then looks for it. Without winget (old Windows 10), its web page opens instead. */
 async function installTool(key) {
-  let command;
-  if (key === 'claude') command = 'irm https://claude.ai/install.ps1 | iex'; // Anthropic's own installer: unlike winget's, it keeps itself up to date
-  else if (Object.hasOwn(WINGET, key) && await run('winget', ['--version'], { windowsHide: true, timeout: 10000 }).then(() => true, () => false)) command = `winget install --id ${WINGET[key]} -e --source winget --accept-source-agreements --accept-package-agreements`;
+  let command = Object.hasOwn(OFFICIAL, key) && OFFICIAL[key];
+  if (!command && Object.hasOwn(WINGET, key) && await run('winget', ['--version'], { windowsHide: true, timeout: 10000 }).then(() => true, () => false)) command = `winget install --id ${WINGET[key]} -e --source winget --accept-source-agreements --accept-package-agreements`;
   if (!command) { api.link(key); return tools; }
   // In plain sight: an encoded command or a policy bypass looks like a virus, and Windows may block it.
   const script = `${command}; if (-not $? -or $LASTEXITCODE) { Read-Host 'Installation interrompue. Appuie sur Entree pour fermer' }`;
