@@ -35,10 +35,25 @@ function drawLoading() {
   if (!loading.hidden) fill(loading, h('small', {}, `Mise à jour ${version} : ${percent} %`), h('progress', { max: 100, value: percent, 'aria-label': 'Téléchargement de la mise à jour' }));
 }
 
+let installSoon = false; // asked for during the download
+function installUpdate() {
+  if (S.update.state === 'prete') return call('installUpdate');
+  installSoon = true;
+  drawTopbar();
+}
+function onUpdate(u) {
+  S.update = u;
+  const asked = installSoon && u.state !== 'telechargement';
+  if (asked) installSoon = false;
+  drawLoading(); drawTopbar();
+  if (asked && u.state === 'prete') return installUpdate();
+  if (asked) toast('Le téléchargement a échoué. BWO Vibe réessaie dans quelques minutes.', true);
+}
+
 let topKey = '';
 function drawTopbar() {
   // Rebuilt only when needed: a tab replaced under the mouse misses its click.
-  const key = JSON.stringify([S.current, S.panel, S.update.state, S.open.map((id) => { const panes = agentsUI.panesOf(id); return [id, S.projects.find((x) => x.id === id).name, panes.some((x) => x.state === 'working'), panes.filter((x) => x.state === 'waiting').length + (S.reviews[id] ?? 0)]; })]);
+  const key = JSON.stringify([S.current, S.panel, S.update.state, installSoon, S.open.map((id) => { const panes = agentsUI.panesOf(id); return [id, S.projects.find((x) => x.id === id).name, panes.some((x) => x.state === 'working'), panes.filter((x) => x.state === 'waiting').length + (S.reviews[id] ?? 0)]; })]);
   if (key === topKey) return;
   topKey = key;
   const tabs = S.open.map((id) => {
@@ -52,7 +67,7 @@ function drawTopbar() {
   fill(topbar, 
     h('div.tabs', {}, h('div.tab', { class: S.current ? '' : 'on' }, h('button', { onclick: () => go(null) }, icon('home'), h('span', {}, 'Accueil'))), tabs, button('', 'plus', newProject, 'ghost', { title: 'Nouveau projet' })),
     h('div.drag'), loading,
-    S.update.state === 'prete' && button('Mettre à jour', 'upload', () => call('installUpdate'), 'primary', { title: `Installer la version ${S.update.version} et redémarrer` }),
+    S.update.state !== 'aucune' && button(installSoon ? 'Bientôt installée' : 'Mettre à jour', 'upload', installUpdate, 'primary', { disabled: installSoon, title: installSoon ? 'L’app redémarre dès la fin du téléchargement' : `Installer la version ${S.update.version} et redémarrer` }),
     h('button.search', { onclick: palette }, icon('search'), h('span', {}, 'Aller à…'), h('kbd', {}, 'Ctrl K')),
     S.current && h('div.row.tight', {}, Object.entries(PANELS).map(([k, [label, ic]]) => button(label, ic, () => togglePanel(k), `ghost ${S.panel === k ? 'on' : ''}`.trim(), { title: label }))),
     button('', 'reglages', settings, 'ghost', { title: 'Réglages' }),
@@ -248,7 +263,7 @@ function settings() {
       h('h3', {}, 'Outils détectés'), tool('Claude Code', S.tools.claude), tool('Codex (ChatGPT)', S.tools.codex, 'codex'), tool('Rojo', S.tools.rojo), tool('Plugin Rojo', S.tools.rojoPlugin), tool('Roblox Studio', S.tools.studio), tool('Blender', S.tools.blender), tool('Git', S.tools.git),
       h('h3', {}, 'Version'), h('div.row.between', {}, h('span', {}, `BWO Vibe ${S.version}`), button('Chercher une mise à jour', 'redo', async () => {
         const u = await call('checkUpdate');
-        toast({ aucune: 'Tu as déjà la dernière version.', telechargement: `La version ${u.version} se télécharge.`, prete: `La version ${u.version} est prête : clique sur « Mettre à jour » en haut.` }[u.state]);
+        toast({ aucune: 'Tu as déjà la dernière version.', telechargement: `La version ${u.version} se télécharge : clique sur « Mettre à jour » en haut.`, prete: `La version ${u.version} est prête : clique sur « Mettre à jour » en haut.` }[u.state]);
       })),
       h('div.row.end', {}, h('div.row', {}, button('Annuler', null, () => close()), button('Enregistrer', null, async () => { S.settings = await call('saveSettings', s); agentsUI.applyFont(); resetChoices(); close(); draw(); }, 'primary')))];
   });
@@ -293,7 +308,7 @@ window.bwo.on((type, d) => {
   if (type === 'projects') return call('projects').then((l) => { S.projects = l; if (!S.current) draw(); });
   if (type === 'phone') return reloadPhone?.();
   if (type === 'opened') return S.open.includes(d.projectId) || join(d.projectId);
-  if (type === 'update') { S.update = d; drawLoading(); drawTopbar(); }
+  if (type === 'update') return onUpdate(d);
   if (type === 'tools') S.tools = d;
   if (type === 'files') countReviews(d.projectId);
   if (d.projectId === S.current) { view?.update?.(type, d); panelView?.update?.(type, d); }

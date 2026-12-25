@@ -25,7 +25,7 @@ export function watchUpdates(listener) {
   // A failed download also throws away the installer that was ready.
   autoUpdater.on('error', () => { if (update.state === 'telechargement' || !autoUpdater.installerPath) set('aucune'); });
   quietly();
-  setInterval(quietly, 4 * 3600e3);
+  setInterval(() => { if (update.state !== 'telechargement') quietly(); }, 10 * 60e3);
 }
 
 export async function checkUpdate() {

@@ -1,5 +1,6 @@
 // What each version changes, for its users. The newest first; a release without its entry fails the tests.
 export const NEWS = [
+  { version: '0.7.1', items: ['Le bouton « Mettre à jour » s’affiche dès qu’une version sort, même si l’app est déjà ouverte.'] },
   { version: '0.7.0', items: [
     'Depuis le téléphone, regarde les créations des agents, puis accepte-les ou fais-les refaire.',
     'Depuis le téléphone, crée un projet et choisis le modèle et le compte d’un nouvel agent.',
