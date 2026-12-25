@@ -2,7 +2,8 @@ import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, protocol,
 import fs from 'node:fs';
 import path from 'node:path';
 import { Projects } from './projects.js';
-import { Agents } from './agents.js';
+import { Agents, CHATGPT } from './agents.js';
+import { codexReady } from './codex.js';
 import { History } from './history.js';
 import { startServer } from './server.js';
 import { makeToolset, publishImage, captureStudio, linkedStudio } from './toolset.js';
@@ -19,6 +20,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'bwo', privileges: { standard: t
 app.setAppUserModelId('fr.bwo.vibe');
 
 const LINKS = {
+  codex: 'https://learn.chatgpt.com/docs/codex/cli',
   claude: 'https://code.claude.com/docs/en/setup', rojo: 'https://rojo.space/docs/v7/getting-started/installation/', blender: 'https://www.blender.org/download/',
   doc: 'https://vibe.buildwithorigin.fr/docs/installation', site: 'https://www.buildwithorigin.fr', versions: 'https://github.com/BuildWithOrigin/bwo-vibe/releases',
   studio: 'https://create.roblox.com/', git: 'https://git-scm.com/download/win', creator: 'https://create.roblox.com/dashboard/creations', mcp: 'https://create.roblox.com/docs/studio/mcp',
@@ -72,6 +74,11 @@ const noteFile = (id, name) => {
   return inside(projects.get(id).dir, path.join('notes', name));
 };
 
+/** Looks for the agent's program again when it is missing: it may just have been installed. */
+async function findAgent(model = projects.state.settings.model) {
+  if (model === CHATGPT ? !codexReady() : !tools.claude) emit('tools', await detectTools(true));
+}
+
 /** Everything the interface can ask for. */
 const api = {
   init: async () => ({ projects: projects.list(), presets: projects.state.presets, settings: projects.state.settings, tools: await detectTools(), roles: ROLES, jobs: KIND_JOBS, version: app.getVersion(), update }),
@@ -114,18 +121,19 @@ const api = {
   },
   closeProject,
 
-  startAgent: (opts) => agents.start(opts),
-  resumeAgent: (projectId, paneId) => agents.resume(projectId, paneId),
+  startAgent: async (opts) => { if (opts.type !== 'terminal') await findAgent(opts.model); return agents.start(opts); },
+  resumeAgent: async (projectId, paneId) => { await findAgent(projects.get(projectId).panes.find((p) => p.id === paneId)?.model); return agents.resume(projectId, paneId); },
   closeAgent: (projectId, paneId) => agents.close(projectId, paneId),
   pauseProject: (id) => agents.pause(id),
   write: (paneId, data) => agents.write(paneId, data),
   resize: (paneId, cols, rows) => agents.resize(paneId, cols, rows),
   freeStudio: (id) => agents.freeStudio(id),
-  runJob: (projectId, { kind, description, variants, refs = [], model, mode }) => {
+  runJob: async (projectId, { kind, description, variants, refs = [], model, mode }) => {
     const project = projects.get(projectId);
     if (!KIND_JOBS[kind]) throw new Error('Outil inconnu');
     description = String(description).trim();
     if (!description) throw new Error('Décris ce que tu veux.');
+    await findAgent(model);
     const files = refs.map((r) => (path.isAbsolute(r) ? r : assets.normalize(project, r)));
     return agents.start({ projectId, role: KIND_JOBS[kind].role, tab: 'atelier', name: `Atelier ${KIND_JOBS[kind].label}`, model, mode, prompt: jobPrompt(kind, description, variants, files), job: { kind, description: description.slice(0, 2000), at: Date.now() } });
   },

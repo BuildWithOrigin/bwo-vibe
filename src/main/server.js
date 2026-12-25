@@ -26,6 +26,8 @@ const readBody = (req) => new Promise((resolve, reject) => {
  * @param toolset   [{ name, description, inputSchema, run(pane, args) }]
  */
 export function startServer(findPane, onHook, toolset) {
+  // Codex sends its events as calls to this tool, on a server of its own.
+  const hookTool = [{ name: 'hook', description: 'Réservé à BWO Vibe.', inputSchema: { type: 'object' }, run: async (pane, { event, ...input }) => JSON.stringify((await onHook(pane, event, input)) ?? {}) }];
   const server = http.createServer(async (req, res) => {
     const reply = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(body === undefined ? '' : JSON.stringify(body)); };
     try {
@@ -41,14 +43,15 @@ export function startServer(findPane, onHook, toolset) {
       if (req.method !== 'POST') return reply(405);
       const body = await readBody(req);
       if (route === 'hook') return reply(200, (await onHook(pane, event, body)) ?? {});
-      if (route !== 'mcp' || !body) return reply(400);
+      const list = { mcp: toolset, hooks: hookTool }[route];
+      if (!list || !body) return reply(400);
       if (body.id === undefined) return reply(202);
       const ok = (result) => reply(200, { jsonrpc: '2.0', id: body.id, result });
       if (body.method === 'initialize') return ok({ protocolVersion: body.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'bwo', version: '1' } });
       if (body.method === 'ping') return ok({});
-      if (body.method === 'tools/list') return ok({ tools: toolset.map(({ run, ...t }) => t) });
+      if (body.method === 'tools/list') return ok({ tools: list.map(({ run, ...t }) => t) });
       if (body.method === 'tools/call') {
-        const tool = toolset.find((t) => t.name === body.params?.name);
+        const tool = list.find((t) => t.name === body.params?.name);
         try {
           if (!tool) throw new Error('Outil inconnu');
           return ok({ content: [{ type: 'text', text: String(await tool.run(pane, body.params.arguments ?? {})) }] });

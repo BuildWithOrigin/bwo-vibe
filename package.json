@@ -2,7 +2,7 @@
   "name": "bwo-vibe",
   "productName": "BWO Vibe",
   "version": "0.2.1",
-  "description": "Crée des jeux Roblox avec plusieurs Claude Code",
+  "description": "Crée des jeux Roblox avec plusieurs agents Claude ou ChatGPT",
   "author": "Origin (https://www.buildwithorigin.fr)",
   "private": true,
   "type": "module",

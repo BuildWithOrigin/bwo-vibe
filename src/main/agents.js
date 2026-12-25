@@ -1,4 +1,5 @@
-// The terminals: Claude Code CLIs and plain shells, one pty per pane.
+// The terminals: agents (Claude Code, or Codex for ChatGPT) and plain shells, one pty per pane.
+// type 'claude' means any agent, whatever its maker: saved projects already use it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -9,13 +10,20 @@ import { serverInfo } from './server.js';
 import { ROLES, briefing } from './roles.js';
 import { studioTool, decide, FREE } from './guard.js';
 import { studioFor, listStudios } from './studio.js';
+import { codexArgs } from './codex.js';
 
 const HOOKS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStop', 'SessionEnd'];
 const READY = ['done', 'interrupted', 'error']; // turn over: a message can be typed in
 const MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'];
+export const CHATGPT = 'chatgpt'; // this "model" starts Codex, which picks OpenAI's recommended model
 const QUIET_TOOLS = ['set_status', 'show_asset', 'request_review', 'list_assets', 'render_image', 'studio_capture'];
 
-const VERBS = { Read: 'Lit', Write: 'Écrit', Edit: 'Modifie', Bash: 'Lance une commande', PowerShell: 'Lance une commande', Grep: 'Cherche dans le code', Glob: 'Cherche des fichiers', Task: 'Délègue une tâche', Agent: 'Délègue une tâche', WebSearch: 'Cherche sur le web', WebFetch: 'Lit une page web' };
+/** Whether Codex currently has permission requests judged by its own reviewer rather than by the user. */
+const selfReviewed = (transcript) => { try { const t = fs.readFileSync(transcript, 'utf8'); return t.lastIndexOf('"approvals_reviewer":"auto_review"') > t.lastIndexOf('"approvals_reviewer":"user"'); } catch { return false; } };
+/** Codex's /side opens a second conversation next to the agent's own. */
+const isSide = (transcript) => { try { return fs.readFileSync(transcript, 'utf8').split('\n', 1)[0].includes('"attached_thread":true'); } catch { return false; } };
+
+const VERBS = { Read: 'Lit', Write: 'Écrit', Edit: 'Modifie', apply_patch: 'Modifie des fichiers', view_image: 'Regarde une image', Bash: 'Lance une commande', PowerShell: 'Lance une commande', Grep: 'Cherche dans le code', Glob: 'Cherche des fichiers', Task: 'Délègue une tâche', Agent: 'Délègue une tâche', WebSearch: 'Cherche sur le web', WebFetch: 'Lit une page web' };
 export function describeTool(name, input = {}) {
   if (studioTool(name, input)) return 'Travaille dans Studio';
   const file = input.file_path ? ` ${path.basename(input.file_path)}` : '';
@@ -56,12 +64,13 @@ export class Agents {
   start({ projectId, type = 'claude', role = 'general', tab = 'principal', name, prompt = '', model, mode, job, command }) {
     const project = this.projects.get(projectId);
     if (type !== 'claude') role = 'terminal';
-    const label = type === 'claude' ? (name || ROLES[role]?.label || 'Agent') : 'Terminal';
+    const s = this.projects.state.settings;
+    model ??= s.model;
+    const label = type === 'claude' ? (name || ROLES[role]?.label || 'Agent') + (model === CHATGPT ? ' ChatGPT' : '') : 'Terminal';
     const taken = new Set(this.list(projectId).map((p) => p.name));
     let unique = label;
     for (let i = 2; taken.has(unique); i++) unique = `${label} ${i}`;
-    const s = this.projects.state.settings;
-    const pane = { id: randomUUID(), projectId, type, role, tab, job, name: unique, model: model ?? s.model, mode: mode ?? s.mode, sessionId: randomUUID(), started: false };
+    const pane = { id: randomUUID(), projectId, type, role, tab, job, name: unique, model, mode: mode ?? s.mode, sessionId: randomUUID(), started: false };
     return this.#launch(project, pane, { prompt, command });
   }
 
@@ -74,7 +83,7 @@ export class Agents {
     if (!saved) throw new Error('Cet agent n’existe plus.');
     const pane = { ...saved, projectId };
     if (!pane.started) pane.sessionId = randomUUID();
-    // What had not reached Claude yet goes with it.
+    // What had not reached the agent yet goes with it.
     const all = [saved.pending, ...saved.queue ?? [], prompt].filter(Boolean).join('\n\n');
     return this.#launch(project, pane, { prompt: all, resume: pane.started });
   }
@@ -83,9 +92,10 @@ export class Agents {
     let file, args;
     pane.token = randomUUID();
     if (pane.type === 'claude') {
-      if (!tools.claude) throw new Error('Claude Code n’est pas installé.');
-      file = tools.claude;
-      args = this.#claudeArgs(project, pane, resume, prompt);
+      const codex = pane.model === CHATGPT;
+      file = codex ? tools.codex : tools.claude;
+      if (!file) throw new Error(codex ? 'Pour utiliser ChatGPT, installe d’abord Codex (Réglages, « Outils détectés »), puis réessaie.' : 'Claude Code n’est pas installé.');
+      args = codex ? this.#codexArgs(project, pane, resume, prompt) : this.#claudeArgs(project, pane, resume, prompt);
     } else {
       file = 'powershell.exe';
       args = command ? ['-NoLogo', '-NoExit', '-Command', command] : ['-NoLogo'];
@@ -106,9 +116,20 @@ export class Agents {
     });
     this.#persist(pane);
     this.#changed(pane);
-    // Still nothing after a while: Claude Code is asking something first (trust this folder, sign in…).
+    // Still nothing after a while: the agent is asking something first (trust this folder, sign in…).
     if (prompt) setTimeout(() => { if (pane.pty === term && pane.state === 'idle') this.#set(pane, { state: 'waiting', activity: 'Une question t’attend dans ce terminal' }); }, 8000);
     return Agents.view(pane);
+  }
+
+  #brief(project, pane) { return briefing({ role: pane.role, project, studioName: studioFor(project)?.name, blender: tools.blender, chatgpt: pane.model === CHATGPT }); }
+  #codexArgs(project, pane, resume, prompt) {
+    if (prompt?.length > 8000) { // Windows refuses command lines over 32,767 characters
+      const file = this.#files(pane)[2];
+      fs.mkdirSync(this.runDir, { recursive: true });
+      fs.writeFileSync(file, prompt);
+      prompt = `Lis ce fichier en entier, c’est ma demande : ${file}`;
+    }
+    return codexArgs({ url: (route) => `http://127.0.0.1:${serverInfo.port}/${route}/${pane.token}`, quietTools: QUIET_TOOLS, studio: tools.studio, brief: this.#brief(project, pane), mode: pane.mode, sessionId: resume && pane.sessionId, prompt });
   }
 
   #files(pane) { return ['settings', 'mcp'].map((n) => path.join(this.runDir, `${pane.id}.${n}.json`)).concat(path.join(this.runDir, `${pane.id}.md`)); }
@@ -125,7 +146,7 @@ export class Agents {
     let own = ''; try { own = fs.readFileSync(path.join(project.dir, '.mcp.json'), 'utf8'); } catch { /* none */ }
     if (tools.studio && !/mcp\.bat|StudioMCP/i.test(own)) servers.Roblox_Studio = { command: 'cmd.exe', args: ['/c', tools.studio] };
     writeJson(mcp, { mcpServers: servers });
-    fs.writeFileSync(brief, briefing({ role: pane.role, project, studioName: studioFor(project)?.name, blender: tools.blender }));
+    fs.writeFileSync(brief, this.#brief(project, pane));
     const args = ['--mcp-config', mcp, '--settings', settings, '--append-system-prompt-file', brief, '--system-prompt-snapshot', 'off']; // off: a resumed agent reads today's briefing
     if (pane.model) args.push('--model', pane.model);
     if (MODES.includes(pane.mode)) args.push('--permission-mode', pane.mode);
@@ -139,6 +160,12 @@ export class Agents {
     if (!p?.pty) return;
     p.pty.write(data);
     if (p.type !== 'claude') return;
+    // Codex says nothing when a subagent's request is refused: the key that answers it is the only sign.
+    if (p.model === CHATGPT && p.state === 'waiting' && p.asking.size && /^[\r\x1bynp1-9]$/.test(data)) {
+      p.asking.delete([...p.asking][0]);
+      if (!p.asking.size) { this.#set(p, { state: p.over ? 'done' : 'working' }); this.#flushSoon(p); }
+      return;
+    }
     if (data === '\r' && p.state === 'waiting' && p.started) this.#set(p, { state: 'working' });
   }
   resize(id, cols, rows) {
@@ -164,12 +191,21 @@ export class Agents {
   #flushSoon(p) { setTimeout(() => { if (p.pty) this.#flush(p); }, 500); }
   #flush(p) {
     if (!p.queue.length || p.asking.size || !READY.includes(p.state)) return;
-    const text = p.queue.splice(0).join('\n\n');
-    this.#persist(p);
     const term = p.pty;
-    term.write(`\x1b[200~${text}\x1b[201~`);
-    // Not into a permission prompt that opened meanwhile: Enter would approve it.
-    setTimeout(() => { if (p.pty === term && !p.asking.size && p.state !== 'waiting') term.write('\r'); }, 400);
+    const send = () => {
+      const text = p.queue.splice(0).join('\n\n');
+      this.#persist(p);
+      term.write(`\x1b[200~${text}\x1b[201~`);
+      // Not into a permission prompt that opened meanwhile: Enter would approve it.
+      setTimeout(() => { if (p.pty === term && !p.asking.size && p.state !== 'waiting') term.write('\r'); }, 400);
+    };
+    if (p.model !== CHATGPT) return send();
+    // Codex may end its turn on a menu (« Implement this plan? ») where Enter means yes: Esc closes it first.
+    if (p.sending) return;
+    p.sending = true;
+    const free = () => p.pty === term && !p.asking.size && READY.includes(p.state);
+    setTimeout(() => { if (free()) term.write('\x1b'); }, 500);
+    setTimeout(() => { p.sending = false; if (free() && p.queue.length) send(); }, 900);
   }
 
   #stop(p) {
@@ -213,9 +249,20 @@ export class Agents {
     this.#changed(p);
   }
 
-  /** Called for each Claude Code event of a pane. `input` is null when the event was too big to read. */
+  /** Called for each Claude Code or Codex event of a pane. `input` is null when the event was too big to read. */
   async hook(p, event, input) {
+    if (p.model === CHATGPT && input) { // Codex: a turn the user did not start is a subagent's
+      // shortcut: Codex sends no end for /review, so the pane stays « Au travail » until the next prompt; handle it if people use it here.
+      if (event === 'UserPromptSubmit') {
+        if (p.started && input.session_id !== p.sessionId && isSide(input.transcript_path)) { p.side = input.turn_id; return; }
+        p.turn = input.turn_id;
+        p.over = false;
+      } else if (input.turn_id === p.side && ['Stop', 'Interrupt', 'PostModelRequest'].includes(event)) return;
+      else if (event === 'SubagentStop' || input.turn_id !== p.turn) input.agent_id ??= input.turn_id;
+      else p.over = ['Stop', 'StopFailure', 'Interrupt'].includes(event) || event === 'PostModelRequest' && input.status !== 'completed';
+    }
     const sub = input?.agent_id; // set when the event comes from a subagent
+    const busy = sub && p.over ? 'done' : 'working'; // a Codex subagent may outlive its agent's turn, which is not started again
     if (sub && !['PermissionRequest', 'Notification'].includes(event)) p.asking.delete(sub);
     if (input?.session_id && !input.agent_id && input.session_id !== p.sessionId) { p.sessionId = input.session_id; this.#persist(p); }
     switch (event) {
@@ -225,16 +272,31 @@ export class Agents {
         this.#set(p, { state: 'working' });
         return;
       case 'PreToolUse': {
-        const asks = ['AskUserQuestion', 'ExitPlanMode'].includes(input?.tool_name);
+        const asks = ['AskUserQuestion', 'ExitPlanMode', 'request_user_input'].includes(input?.tool_name);
         const doing = describeTool(input?.tool_name, input?.tool_input);
-        this.#set(p, { state: asks || p.asking.size ? 'waiting' : 'working', ...(doing && { activity: doing, activityAt: Date.now() }) });
+        this.#set(p, { state: asks || p.asking.size ? 'waiting' : busy, ...(doing && { activity: doing, activityAt: Date.now() }) });
         return this.#guardStudio(p, input);
       }
-      case 'PostToolUse': if (p.state !== 'working' && !p.asking.size) this.#set(p, { state: 'working' }); return;
-      case 'PermissionRequest': if (sub) p.asking.add(sub); this.#set(p, { state: 'waiting' }); return;
+      case 'PostToolUse':
+        if (p.state !== busy && !p.asking.size) this.#set(p, { state: busy });
+        if (busy === 'done') this.#flushSoon(p);
+        return;
+      case 'SubagentStop':
+        if (busy !== 'done') return;
+        this.release(p);
+        if (!p.asking.size) this.#set(p, { state: 'done', activity: '' });
+        this.#flushSoon(p);
+        return;
+      case 'PermissionRequest': if (p.model === CHATGPT && selfReviewed(input?.transcript_path)) return; if (sub) p.asking.add(sub); this.#set(p, { state: 'waiting' }); return;
       case 'Notification':
         if (input?.notification_type === 'permission_prompt') this.#set(p, { state: 'waiting' });
         else if (input?.notification_type === 'idle_prompt' && !p.asking.size && ['working', 'waiting'].includes(p.state)) { this.release(p); this.#set(p, { state: 'done', activity: '' }); }
+        return;
+      // Codex has no event for a turn that fails: its last sign is a failed request. If it tries again, the next one says so.
+      case 'PostModelRequest':
+        if (sub) return input.status === 'failed' ? this.hook(p, 'SubagentStop', input) : undefined;
+        if (input?.status === 'failed') return this.hook(p, 'StopFailure', input);
+        if (p.state === 'error') this.#set(p, { state: 'working', activity: '' });
         return;
       case 'Stop': case 'StopFailure': {
         // A background subagent may still be using Studio; Claude stops again after it.

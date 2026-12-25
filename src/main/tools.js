@@ -2,7 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
+import { approveHooks } from './codex.js';
 
 export const run = promisify(execFile);
 const LOCAL = process.env.LOCALAPPDATA ?? '';
@@ -19,6 +21,19 @@ async function findClaude() {
     if (/\.exe$/i.test(p) && fs.existsSync(p)) return p;
     const npm = path.join(path.dirname(p), 'node_modules/@anthropic-ai/claude-code/bin/claude.exe');
     if (fs.existsSync(npm)) return npm;
+  }
+  return null;
+}
+
+async function findCodex() {
+  for (const p of [...await where('codex'), path.join(LOCAL, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')]) {
+    if (/\.exe$/i.test(p) && fs.existsSync(p)) return p;
+    try { // npm or pnpm shim: finds the program the way Codex's own launcher does
+      const js = /"%(?:~dp0|dp0%)\\([^"]*codex\.js)"/.exec(fs.readFileSync(p, 'utf8'))[1];
+      const pkg = createRequire(fs.realpathSync(path.join(path.dirname(p), js))).resolve('@openai/codex-win32-x64/package.json');
+      const exe = path.join(path.dirname(pkg), 'vendor/x86_64-pc-windows-msvc/bin/codex.exe');
+      if (fs.existsSync(exe)) return exe;
+    } catch { /* another kind of file */ }
   }
   return null;
 }
@@ -45,9 +60,10 @@ async function refreshPath() {
 
 export async function detectTools(again = false) {
   if (again) await refreshPath();
-  const [claude, rojo, git] = await Promise.all([findClaude(), where('rojo'), where('git')]);
+  const [claude, codex, rojo, git] = await Promise.all([findClaude(), findCodex(), where('rojo'), where('git')]);
+  await approveHooks(codex);
   tools = {
-    claude, git: git.find((p) => /\.exe$/i.test(p)) ?? null, rojo: rojo.find((p) => /\.exe$/i.test(p)) ?? null,
+    claude, codex, git: git.find((p) => /\.exe$/i.test(p)) ?? null, rojo: rojo.find((p) => /\.exe$/i.test(p)) ?? null,
     rojoPlugin: rojoPlugin(), blender: findBlender(), studio: fs.existsSync(STUDIO_MCP) ? STUDIO_MCP : null,
   };
   return tools;

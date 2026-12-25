@@ -183,3 +183,30 @@ test('answers wait for the end of the turn; a pane blocked on a question gets no
   await agents.hook(pane, 'Stop', { background_tasks: [{ type: 'subagent' }] }); assert.ok(agents.holder(project.id));
   await agents.hook(pane, 'Stop', { background_tasks: [] }); assert.equal(agents.holder(project.id), null);
 });
+
+test('ChatGPT: a failed request ends the turn unless it is tried again; subagents are told apart by their turn', async (t) => {
+  const { Agents } = await import('../src/main/agents.js');
+  const projects = new Projects(tmp(), tmp(), template), project = projects.create('ChatGPT');
+  const agents = new Agents(projects, tmp(), () => {}, () => {});
+  t.after(() => agents.panes.clear());
+  const written = [], pane = { id: 'p1', projectId: project.id, type: 'claude', model: 'chatgpt', mode: 'manual', name: 'A', state: 'idle', queue: [], asking: new Set(), pty: { write: (d) => written.push(d) } };
+  agents.panes.set('p1', pane);
+  await agents.hook(pane, 'UserPromptSubmit', { session_id: 's1', turn_id: 'mien' });
+  assert.equal(pane.sessionId, 's1');
+  await agents.hook(pane, 'PostModelRequest', { turn_id: 'fille', status: 'failed' }); assert.equal(pane.state, 'working');
+  await agents.hook(pane, 'PostModelRequest', { turn_id: 'mien', status: 'failed' }); assert.equal(pane.state, 'error');
+  await agents.hook(pane, 'PostModelRequest', { turn_id: 'mien', status: 'completed' }); assert.equal(pane.state, 'working');
+  await agents.hook(pane, 'PermissionRequest', { turn_id: 'fille' });
+  await agents.hook(pane, 'Stop', { turn_id: 'mien' });
+  assert.equal(agents.deliver(project.id, 'p1', 'x'), 'en attente'); // Enter would approve the subagent's request
+  assert.equal(pane.state, 'waiting');
+  await new Promise((r) => { setTimeout(r, 600); });
+  assert.deepEqual(written, []);
+  agents.write('p1', 'n'); // refused: Codex sends nothing, and the agent's own turn is over
+  assert.equal(pane.state, 'done');
+  await new Promise((r) => { setTimeout(r, 2000); });
+  assert.deepEqual(written, ['n', '\x1b', '\x1b[200~x\x1b[201~', '\r']); // Esc first: a menu left open would take Enter as a yes
+  agents.holders.set(project.id, pane);
+  await agents.hook(pane, 'PreToolUse', { turn_id: 'fille', tool_name: 'Bash', tool_input: {} }); assert.equal(pane.state, 'done');
+  await agents.hook(pane, 'SubagentStop', { turn_id: 'fille' }); assert.equal(agents.holder(project.id), null);
+});

@@ -77,14 +77,16 @@ export async function add(projectId, opts) {
   terms.get(pane.id)?.term.focus();
 }
 
-function addMenu(e, projectId) {
-  menu(e.currentTarget, [...Object.entries(S.roles).map(([k, r]) => [`${r.label} — ${r.hint}`, 'agents', () => add(projectId, { role: k })]), null, ['Terminal PowerShell', 'terminal', () => add(projectId, { type: 'terminal' })]]);
+function addMenu(anchor, projectId, model) {
+  const chatgpt = (model ?? S.settings.model) === 'chatgpt';
+  menu(anchor, [...Object.entries(S.roles).map(([k, r]) => [`${r.label} — ${r.hint}`, 'agents', () => add(projectId, { role: k, model })]), null,
+    [chatgpt ? 'Plutôt avec Claude…' : 'Plutôt avec ChatGPT…', 'redo', () => addMenu(anchor, projectId, chatgpt ? 'opus' : 'chatgpt')], ['Terminal PowerShell', 'terminal', () => add(projectId, { type: 'terminal' })]]);
 }
 export function headActions(p) {
   const live = panesOf(p.id).filter((x) => x.live).length;
   return [live > 0 && button('Pause', 'pause', async () => {
     if (await confirmBox('Mettre en pause ?', `${live} agent(s) s’arrêtent. Leurs conversations reprendront où elles en étaient.`, 'Mettre en pause', false)) { await call('pauseProject', p.id); draw(); }
-  }), button('Ajouter un agent', 'plus', (e) => addMenu(e, p.id), 'primary')];
+  }), button('Ajouter un agent', 'plus', (e) => addMenu(e.currentTarget, p.id), 'primary')];
 }
 
 const lasting = { counts: {}, model: undefined, mode: undefined }; // undefined: follows the settings
@@ -112,7 +114,7 @@ function launcher(p) {
     return card;
   });
   paint();
-  return h('div.launcher', {}, h('h1', {}, 'Compose ton équipe'), h('p.muted', {}, 'Chaque agent est un Claude Code dans son propre terminal. Tu lui parles directement.'),
+  return h('div.launcher', {}, h('h1', {}, 'Compose ton équipe'), h('p.muted', {}, 'Chaque agent, Claude ou ChatGPT, a son propre terminal. Tu lui parles directement.'),
     h('div.roles', {}, cards),
     h('div.row.center', {}, select(MODELS, lasting.model ?? S.settings.model, (v) => { lasting.model = v; }, 'Modèle'), select(MODES, lasting.mode ?? S.settings.mode, (v) => { lasting.mode = v; }, 'Permissions')),
     h('div.row.center', {}, go1, save),

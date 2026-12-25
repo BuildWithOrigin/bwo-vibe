@@ -7,9 +7,9 @@ export const S = { projects: [], presets: [], settings: {}, tools: {}, roles: {}
 const SECTIONS = { agents: ['Agents', 'agents'], atelier: ['Atelier', 'atelier'], assets: ['Assets', 'assets'], jeu: ['Mon jeu', 'jeu'], carte: ['Carte', 'carte'] };
 const PANELS = { biblio: ['Bibliothèque', 'biblio', mountLibrary], notes: ['Notes', 'notes', mountNotes], historique: ['Historique', 'historique', mountHistory] };
 const MOUNT = { agents: agentsUI.mount, atelier: mountAtelier, assets: mountAssets, jeu: mountGame, carte: mountMap };
-export const MODES = { '': 'Mes réglages Claude', manual: 'Demander à chaque fois', acceptEdits: 'Modifier les fichiers sans demander', auto: 'Automatique (Claude juge)', plan: 'Plan d’abord', bypassPermissions: 'Ne rien demander (risqué)' };
+export const MODES = { '': 'Mes réglages habituels', manual: 'Demander à chaque fois', acceptEdits: 'Modifier les fichiers sans demander', auto: 'Automatique (l’IA juge)', plan: 'Plan d’abord', bypassPermissions: 'Ne rien demander (risqué)' };
 // Aliases, not versions: Claude Code resolves each one to its latest model.
-export const MODELS = { opus: 'Opus (toujours le dernier)', fable: 'Fable', sonnet: 'Sonnet', haiku: 'Haiku', '': 'Réglage de Claude Code' };
+export const MODELS = { opus: 'Opus (toujours le dernier)', fable: 'Fable', sonnet: 'Sonnet', haiku: 'Haiku', '': 'Réglage de Claude Code', chatgpt: 'ChatGPT' };
 const THEMES = { clair: 'Clair', sombre: 'Sombre' };
 const applyTheme = () => { document.documentElement.dataset.theme = S.settings.theme; };
 const brand = (cls = '') => h('span.brand', { class: cls }, 'BWO Vibe', h('i', {}, '.'));
@@ -108,8 +108,9 @@ async function countReviews(id) {
 
 // --- Home ---------------------------------------------------------------------------------------
 function home() {
+  const chatgpt = S.settings.model === 'chatgpt'; // each maker's tool is asked for only when it is needed
   const missing = [
-    !S.tools.claude && ['Claude Code', 'Indispensable : ce sont les agents.', 'claude'], !S.tools.studio && ['Roblox Studio', 'Pour tester et publier tes jeux.', 'studio'],
+    !S.tools.claude && !chatgpt && ['Claude Code', 'Pour les agents Claude.', 'claude'], !S.tools.codex && (chatgpt || !S.tools.claude) && ['Codex', 'Pour les agents ChatGPT.', 'codex'], !S.tools.studio && ['Roblox Studio', 'Pour tester et publier tes jeux.', 'studio'],
     !S.tools.rojo && ['Rojo', 'Envoie le code dans Studio.', 'rojo'], !S.tools.blender && ['Blender', 'Pour les modèles 3D et les rendus.', 'blender'], !S.tools.git && ['Git', 'Pour revenir en arrière.', 'git'],
   ].filter(Boolean);
   const web = (label, key) => h('button.link', { onclick: () => call('link', key) }, label);
@@ -149,14 +150,14 @@ function settings() {
   return modal((close) => {
     const s = { ...S.settings };
     const dir = h('output.path', {}, s.projectsDir);
-    const tool = (name, v) => h('div.row.between', {}, h('span', {}, name), v ? h('small.path', { title: String(v) }, v === true ? 'Installé' : v) : h('small.bad', {}, 'Introuvable'));
+    const tool = (name, v, link) => h('div.row.between', {}, h('span', {}, name), v ? h('small.path', { title: String(v) }, v === true ? 'Installé' : v) : link ? button('Installer', 'link', () => call('link', link)) : h('small.bad', {}, 'Introuvable'));
     return [h('h2', {}, 'Réglages'),
       h('label', {}, 'Dossier des nouveaux projets', h('div.row', {}, dir, button('Changer', 'folder', async () => { const d = await call('pickFolder'); if (d) dir.textContent = s.projectsDir = d; }))),
       h('label', {}, 'Modèle des nouveaux agents', select(MODELS, s.model, (v) => { s.model = v; })),
       h('label', {}, 'Permissions des nouveaux agents', select(MODES, s.mode, (v) => { s.mode = v; })),
       h('label', {}, 'Thème', select(THEMES, s.theme, (v) => { s.theme = v; }, 'Thème')),
       h('label', {}, 'Taille du texte des terminaux', h('input', { type: 'number', min: '9', max: '24', value: String(s.fontSize), oninput: (e) => { s.fontSize = +e.target.value; } })),
-      h('h3', {}, 'Outils détectés'), tool('Claude Code', S.tools.claude), tool('Rojo', S.tools.rojo), tool('Plugin Rojo', S.tools.rojoPlugin), tool('Roblox Studio', S.tools.studio), tool('Blender', S.tools.blender), tool('Git', S.tools.git),
+      h('h3', {}, 'Outils détectés'), tool('Claude Code', S.tools.claude), tool('Codex (ChatGPT)', S.tools.codex, 'codex'), tool('Rojo', S.tools.rojo), tool('Plugin Rojo', S.tools.rojoPlugin), tool('Roblox Studio', S.tools.studio), tool('Blender', S.tools.blender), tool('Git', S.tools.git),
       h('h3', {}, 'Version'), h('div.row.between', {}, h('span', {}, `BWO Vibe ${S.version}`), button('Chercher une mise à jour', 'redo', async () => {
         const u = await call('checkUpdate');
         toast({ aucune: 'Tu as déjà la dernière version.', telechargement: `La version ${u.version} se télécharge.`, prete: `La version ${u.version} est prête : clique sur « Mettre à jour » en haut.` }[u.state]);
@@ -200,6 +201,7 @@ window.bwo.on((type, d) => {
   if (type === 'paneGone') { agentsUI.onGone(d); drawTopbar(); }
   if (type === 'holder') S.holders[d.projectId] = d.holder;
   if (type === 'update') { S.update = d; drawTopbar(); }
+  if (type === 'tools') S.tools = d;
   if (type === 'files') countReviews(d.projectId);
   if (d.projectId === S.current) { view?.update?.(type, d); panelView?.update?.(type, d); }
 });

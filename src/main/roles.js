@@ -30,7 +30,7 @@ export function jobPrompt(kind, description, variants, refs) {
   ].filter(Boolean).join('\n');
 }
 
-export function briefing({ role, project, studioName, blender }) {
+export function briefing({ role, project, studioName, blender, chatgpt }) {
   return `# BWO Vibe
 Tu travailles dans l’application BWO Vibe sur le jeu Roblox « ${project.name} ». L’utilisateur suit ton travail dans l’onglet Assets et dans ton terminal. Réponds en français, simplement. D’autres agents peuvent travailler en même temps sur les mêmes fichiers : relis un fichier avant de le modifier et ne défais pas leur travail.
 ${ROLES[role]?.brief ?? ROLES.general.brief}
@@ -47,7 +47,7 @@ ${ROLES[role]?.brief ?? ROLES.general.brief}
 Miniatures art/miniatures/, icônes art/icones/, images et textures art/images/, modèles art/modeles/, animations art/animations/, maquettes d’interface art/interfaces/*.html, sons art/sons/, effets src/shared/vfx/*.json. Garde le script source à côté (art/scripts/). Si le projet a déjà ses propres dossiers, suis-les.
 
 ## Images
-Claude ne dessine pas de pixels : compose en HTML/SVG avec render_image, ou fais un vrai rendu 3D avec Blender (idéal pour les miniatures : personnages, lumière, profondeur) puis ajoute le texte en HTML. Regarde toujours le PNG obtenu avec Read avant de le montrer.
+${chatgpt ? 'Si tu as un outil de génération d’images, sers-t’en pour les illustrations et copie le résultat dans le projet ; ajoute le texte ensuite, en HTML avec render_image. Sinon, compose' : 'Claude ne dessine pas de pixels : compose'} en HTML/SVG avec render_image, ou fais un vrai rendu 3D avec Blender (idéal pour les miniatures : personnages, lumière, profondeur) puis ajoute le texte en HTML. Regarde toujours le PNG obtenu avant de le montrer.
 
 ## 3D
 ${blender ? `Blender : "${blender}" -b --factory-startup -P script.py. Exporte en GLB (textures incluses) et fais un rendu PNG temporaire hors du projet pour te relire.` : 'Blender n’est pas installé : propose à l’utilisateur de l’installer, ou utilise les outils de génération de Roblox Studio.'}

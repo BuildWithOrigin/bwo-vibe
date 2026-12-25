@@ -1,15 +1,15 @@
 # BWO Vibe
 
-L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des jeux Roblox avec plusieurs agents Claude Code.
+L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des jeux Roblox avec plusieurs agents Claude Code ou ChatGPT.
 
-- **Agents** : une équipe de Claude Code, chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, interfaces, miniatures, testeur).
+- **Agents** : une équipe de Claude Code et de ChatGPT (Codex), chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, interfaces, miniatures, testeur).
 - **Atelier et assets** : commande une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, valide-le ou demande de le refaire.
 - **Mon jeu** : relie Roblox Studio, envoie le code avec Rojo, lance un test, lis la console.
 - **Carte, notes, historique** : la structure du jeu, tes documents, et un retour en arrière possible.
 
 **[Télécharger](https://github.com/BuildWithOrigin/bwo-vibe/releases/latest/download/BWO-Vibe-Setup.exe)** · [Documentation](https://vibe.buildwithorigin.fr/docs/installation)
 
-Il faut Windows 10 ou 11 (64 bits) et [Claude Code](https://code.claude.com/docs/en/setup) avec un abonnement Claude payant ou un compte Console (le compte gratuit ne suffit pas). Les mises à jour suivantes se téléchargent toutes seules et s'installent en un clic.
+Il faut Windows 10 ou 11 (64 bits) et [Claude Code](https://code.claude.com/docs/en/setup) avec un abonnement Claude payant ou un compte Console (le compte gratuit ne suffit pas). Pour des agents ChatGPT, il faut [Codex](https://learn.chatgpt.com/docs/codex/cli) et un compte ChatGPT payant ou une clé API OpenAI ; Claude Code devient alors facultatif. Les mises à jour suivantes se téléchargent toutes seules et s'installent en un clic.
 
 ## Développer
 
@@ -36,4 +36,4 @@ GitHub Actions teste, construit l'installateur et publie la version. Les apps d�
 © Origin. Le code est public pour être consulté ; aucune licence de réutilisation n'est accordée pour l'instant.
 Les bibliothèques et polices incluses gardent leur propre licence.
 
-BWO Vibe est indépendant de Roblox Corporation et d'Anthropic. Roblox et Claude sont des marques de leurs propriétaires.
+BWO Vibe est indépendant de Roblox Corporation, d'Anthropic et d'OpenAI. Roblox, Claude et ChatGPT sont des marques de leurs propriétaires.
