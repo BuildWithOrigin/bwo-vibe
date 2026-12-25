@@ -44,6 +44,7 @@ select { padding-right: 4px; } textarea { width: 100%; resize: vertical; user-se
 #app { height: 100%; display: grid; grid-template: 44px minmax(0, 1fr) / minmax(0, 1fr); }
 .topbar { display: flex; align-items: center; gap: 6px; padding: 0 144px 0 8px; -webkit-app-region: drag; }
 .topbar button, .topbar .tab { -webkit-app-region: no-drag; } .drag { flex: 1; min-width: 12px; }
+.loading { display: grid; gap: 4px; width: 172px; flex: none; } .loading small { white-space: nowrap; font-variant-numeric: tabular-nums; } progress { appearance: none; width: 100%; height: 5px; border: 0; border-radius: 3px; overflow: hidden; background: var(--raised); } progress::-webkit-progress-bar { background: var(--raised); } progress::-webkit-progress-value { background: var(--accent); }
 .tabs { display: flex; align-items: center; gap: 2px; align-self: flex-end; min-width: 0; }
 .tab { display: flex; align-items: center; height: 38px; border-radius: 10px 10px 0 0; padding: 0 4px 0 0; color: var(--muted); min-width: 0; } .tab > button:first-child { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; height: 100%; min-width: 0; } .tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
 .tab.on { background: var(--page); color: var(--text); }

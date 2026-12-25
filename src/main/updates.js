@@ -4,9 +4,9 @@ import { app } from 'electron';
 import updater from 'electron-updater';
 
 const { autoUpdater } = updater;
-export const update = { state: 'aucune', version: null }; // aucune | telechargement | prete
+export const update = { state: 'aucune', version: null, percent: 0 }; // aucune | telechargement | prete
 let onChange = () => {};
-const set = (state, version = null) => { Object.assign(update, { state, version }); onChange({ ...update }); };
+const set = (state, version = null, percent = 0) => { Object.assign(update, { state, version, percent }); onChange({ ...update }); };
 
 const check = async () => {
   const found = await autoUpdater.checkForUpdates();
@@ -20,6 +20,7 @@ export function watchUpdates(listener) {
   // The installer removes the old version first: never start it unseen while the user closes the app or the PC.
   autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.on('update-available', ({ version }) => { if (update.state !== 'prete' || update.version !== version) set('telechargement', version); });
+  autoUpdater.on('download-progress', ({ percent }) => { percent = Math.floor(percent); if (update.state === 'telechargement' && percent !== update.percent) set('telechargement', update.version, percent); });
   autoUpdater.on('update-downloaded', ({ version }) => set('prete', version));
   // A failed download also throws away the installer that was ready.
   autoUpdater.on('error', () => { if (update.state === 'telechargement' || !autoUpdater.installerPath) set('aucune'); });

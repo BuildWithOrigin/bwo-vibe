@@ -25,6 +25,14 @@ const topbar = h('header.topbar'), main = h('main'), aside = h('aside.panel', { 
 $app.append(topbar, main, aside);
 const project = () => S.projects.find((p) => p.id === S.current);
 
+/** The download of an update, redrawn alone: the tabs next to it stay in place. */
+const loading = h('div.loading', { role: 'status' });
+function drawLoading() {
+  const { state, version, percent } = S.update;
+  loading.hidden = state !== 'telechargement';
+  if (!loading.hidden) fill(loading, h('small', {}, `Mise à jour ${version} : ${percent} %`), h('progress', { max: 100, value: percent, 'aria-label': 'Téléchargement de la mise à jour' }));
+}
+
 let topKey = '';
 function drawTopbar() {
   // Rebuilt only when needed: a tab replaced under the mouse misses its click.
@@ -41,7 +49,7 @@ function drawTopbar() {
   });
   fill(topbar, 
     h('div.tabs', {}, h('div.tab', { class: S.current ? '' : 'on' }, h('button', { onclick: () => go(null) }, icon('home'), h('span', {}, 'Accueil'))), tabs, button('', 'plus', newProject, 'ghost', { title: 'Nouveau projet' })),
-    h('div.drag'),
+    h('div.drag'), loading,
     S.update.state === 'prete' && button('Mettre à jour', 'upload', () => call('installUpdate'), 'primary', { title: `Installer la version ${S.update.version} et redémarrer` }),
     h('button.search', { onclick: palette }, icon('search'), h('span', {}, 'Aller à…'), h('kbd', {}, 'Ctrl K')),
     S.current && h('div.row.tight', {}, Object.entries(PANELS).map(([k, [label, ic]]) => button(label, ic, () => togglePanel(k), `ghost ${S.panel === k ? 'on' : ''}`.trim(), { title: label }))),
@@ -278,11 +286,12 @@ window.bwo.on((type, d) => {
   if (type === 'holder') S.holders[d.projectId] = d.holder;
   if (type === 'phone') return reloadPhone?.();
   if (type === 'opened') return S.open.includes(d.projectId) || join(d.projectId);
-  if (type === 'update') { S.update = d; drawTopbar(); }
+  if (type === 'update') { S.update = d; drawLoading(); drawTopbar(); }
   if (type === 'tools') S.tools = d;
   if (type === 'files') countReviews(d.projectId);
   if (d.projectId === S.current) { view?.update?.(type, d); panelView?.update?.(type, d); }
 });
 
 Object.assign(S, await call('init'));
+drawLoading();
 draw();
