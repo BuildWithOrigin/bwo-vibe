@@ -1,13 +1,16 @@
-import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, nativeTheme, protocol, shell } from 'electron';
+import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, nativeTheme, powerSaveBlocker, protocol, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { renderSVG } from 'uqr';
 import { Projects } from './projects.js';
 import { Agents, CHATGPT } from './agents.js';
 import { codexReady } from './codex.js';
 import { createAccountDir, accountStatus, signIn, signOut } from './accounts.js';
 import { History } from './history.js';
 import { startServer } from './server.js';
+import { Phones, phoneCommands } from './phone.js';
+import { newSecret } from '../phone/link.js';
 import { makeToolset, publishImage, captureStudio, linkedStudio } from './toolset.js';
 import { detectTools, tools, run } from './tools.js';
 import { handler } from './protocol.js';
@@ -28,11 +31,12 @@ const LINKS = {
   studio: 'https://create.roblox.com/', git: 'https://git-scm.com/download/win', creator: 'https://create.roblox.com/dashboard/creations', mcp: 'https://create.roblox.com/docs/studio/mcp',
 };
 const PAGE = 'bwo://app/src/ui/index.html';
+const RELAY = process.env.BWO_RELAY ?? 'https://relais.invalid';
 
 // Window buttons, in the colours of style.css.
 const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, sombre: { color: '#14100d', symbolColor: '#b09f91', height: 44 } };
 
-let win, projects, agents, history, leaving = false;
+let win, projects, agents, history, phones, awake, leaving = false;
 const open = new Map(); // project id -> folder watcher
 
 /** The theme on screen: the user's choice, or the computer's. */
@@ -44,7 +48,7 @@ function showTheme() {
 }
 nativeTheme.on('updated', showTheme); // changed in Windows while the app is open
 
-const emit = (type, payload) => { if (win && !win.isDestroyed()) win.webContents.send('event', type, payload); };
+const emit = (type, payload) => { if (win && !win.isDestroyed()) win.webContents.send('event', type, payload); phones?.forward(type, payload); };
 
 function changed(projectId) { emit('files', { projectId }); }
 
@@ -100,6 +104,15 @@ async function modelFor(role, asked) {
   return s.model === CHATGPT ? 'opus' : s.model;
 }
 
+/** Lets phones in, or not. The computer stays awake meanwhile, screen aside: asleep, it cannot be reached. */
+function setPhone(secret) {
+  if (secret) projects.state.phone = secret; else delete projects.state.phone;
+  projects.save();
+  if (awake !== undefined) powerSaveBlocker.stop(awake);
+  awake = secret ? powerSaveBlocker.start('prevent-app-suspension') : undefined;
+  if (secret) phones.start(secret); else phones.stop();
+}
+
 /** Everything the interface can ask for. */
 const api = {
   init: async () => ({ projects: projects.list(), presets: projects.state.presets, accounts: projects.state.accounts, settings: projects.state.settings, tools: await detectTools(), roles: ROLES, jobs: KIND_JOBS, version: app.getVersion(), update }),
@@ -122,6 +135,10 @@ const api = {
     leaving = true;
     installUpdate();
   },
+  phone: () => ({ ...phones.status(), qr: projects.state.phone && renderSVG(`${RELAY}/#${projects.state.phone}`, { border: 3 }) }),
+  /** Turning it off or renewing it forgets every phone: each scans a new code. */
+  setPhone: (on) => { setPhone(on ? newSecret() : null); return api.phone(); },
+  takeBack: (paneId) => phones.takeBack(paneId),
   /** The Claude accounts, the main one first, with who is signed in. */
   accounts: () => Promise.all([{ id: '', name: 'Compte principal' }, ...projects.state.accounts].map(async (a) => ({
     ...a, ...(tools.claude ? await accountStatus(projects.accountDir(a.id)) : { connected: null }),
@@ -341,6 +358,11 @@ else {
     const runDir = path.join(userData, 'agents');
     fs.rmSync(runDir, { recursive: true, force: true }); // leftovers of a crash
     agents = new Agents(projects, runDir, emit, (project, pane) => { if (tools.git) history.snapshot(project, `${pane.name}${pane.mission ? ` : ${pane.mission}` : ''}`).catch(() => {}); });
+    phones = new Phones({
+      relay: RELAY, agents,
+      commands: phoneCommands({ version: app.getVersion(), projects, agents, startAgent: api.startAgent, resumeAgent: api.resumeAgent, open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
+      onState: (s) => emit('phone', s), onJoin: () => emit('toast', { text: 'Un téléphone est connecté à BWO Vibe.' }),
+    });
     await detectTools();
     await startServer(agents.byToken, (pane, event, input) => agents.hook(pane, event, input), makeToolset({ projects, agents, changed, attention }));
     protocol.handle('bwo', handler(appRoot, projects, theme));
@@ -350,8 +372,9 @@ else {
       try { return { value: await api[name](...args) }; } catch (err) { return { error: err.message }; }
     });
     createWindow();
+    if (projects.state.phone) setPhone(projects.state.phone);
     watchUpdates((u) => emit('update', u));
   }).catch((e) => { dialog.showErrorBox('BWO Vibe n’a pas pu démarrer', e.stack ?? String(e)); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => { agents?.stopAll(); st.stopAll(); });
+  app.on('will-quit', () => { phones?.stop(); agents?.stopAll(); st.stopAll(); });
 }

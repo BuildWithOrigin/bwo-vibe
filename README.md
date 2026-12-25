@@ -5,6 +5,7 @@ L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des
 - **Agents** : une équipe de Claude Code et de ChatGPT (Codex), chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, graphiste, interfaces, miniatures, testeur). Claude fait le code, la 3D et les effets ; ChatGPT fait les images, les interfaces et la charte graphique. Tout se change dans les réglages, où tu peux aussi brancher plusieurs comptes Claude : chaque agent travaille sur le sien.
 - **Atelier et assets** : commande une charte graphique, une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, valide-le ou demande de le refaire.
 - **Mon jeu** : relie Roblox Studio, envoie le code avec Rojo, lance un test, lis la console.
+- **Téléphone** : scanne un code dans les réglages, puis lance des agents et réponds-leur d’où tu veux. Le PC reste allumé, avec l’app ouverte.
 - **Carte, notes, historique** : la structure du jeu, tes documents, et un retour en arrière possible.
 
 **[Télécharger](https://github.com/BuildWithOrigin/bwo-vibe/releases/latest/download/BWO-Vibe-Setup.exe)** · [Documentation](https://vibe.buildwithorigin.fr/docs/installation)
@@ -21,6 +22,17 @@ npm run dist    # crée dist/BWO-Vibe-Setup.exe
 ```
 
 `src/main` : processus principal. `src/ui` : interface, sans framework. `template` : point de départ des nouveaux jeux.
+
+### Le relais du téléphone
+
+`relay` (Cloudflare Workers) sert la page du téléphone (`src/phone`) et fait passer les messages entre elle et le PC. Ils sont chiffrés avec le secret du QR code, que le relais ne reçoit jamais. La page vient du même serveur : c’est à lui qu’il faut faire confiance pour elle.
+
+```
+cd relay
+npm install
+npm run dev       # puis lancer l’app avec BWO_RELAY=http://localhost:8787
+npm run deploy    # après un changement de relay/ ou de src/phone/
+```
 
 ## Publier une version
 

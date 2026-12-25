@@ -1,0 +1,217 @@
+// The phone's page: the projects of the PC, their agents, and one agent's terminal.
+import { Terminal } from './xterm.mjs';
+import { FitAddon } from './addon-fit.mjs';
+import { h, fill, button, toast, confirmBox, cube } from './util.js';
+import { Link, SECRET, roomOf } from './link.js';
+
+const STATES = { idle: 'Prêt', working: 'Au travail', waiting: 'Attend ta réponse', done: 'Terminé', interrupted: 'Interrompu', error: 'Erreur', exited: 'Arrêté', paused: 'En pause', shell: 'Terminal' };
+const LINES = {
+  sans: 'Ouvre BWO Vibe sur ton PC, puis Réglages, Téléphone, et scanne le code avec l’appareil photo.',
+  connexion: 'Connexion à ton PC…',
+  absent: 'Ton PC ne répond pas. Vérifie qu’il est allumé, que BWO Vibe est ouvert et que l’accès au téléphone est activé. Si tu as créé un nouveau code, scanne-le.',
+  plein: 'Trop de téléphones sont connectés à ce PC.',
+};
+const S = { line: 'connexion', projects: [], roles: {}, pc: '' };
+const $app = document.getElementById('app');
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const theme = () => { document.documentElement.dataset.theme = dark.matches ? 'sombre' : 'clair'; };
+theme(); dark.addEventListener('change', theme);
+
+// --- The code scanned on the PC --------------------------------------------------------------------
+let secret = null;
+function readCode() {
+  const code = location.hash.slice(1);
+  if (SECRET.test(code)) {
+    secret = code;
+    try { localStorage.setItem('code', code); } catch { /* private browsing: kept until the page closes */ }
+    history.replaceState(null, '', '/'); // not left in the address bar or the history
+  } else try { secret ??= localStorage.getItem('code'); } catch { /* same */ }
+}
+addEventListener('hashchange', () => { readCode(); disconnect(); connect(); });
+
+// --- Connection ------------------------------------------------------------------------------------
+let ws = null, link = null, tries = 0, retry, calls = new Map(), lastCall = 0;
+function setLine(line) { if (S.line !== line) { S.line = line; draw(); } }
+
+async function connect() {
+  clearTimeout(retry);
+  if (!secret) return setLine('sans');
+  if (ws || document.hidden) return;
+  const mine = ws = { close() {} }; // holds the place while the room is worked out
+  const room = await roomOf(secret);
+  if (ws !== mine) return;
+  const socket = ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/r/${room}?side=phone`);
+  socket.binaryType = 'arraybuffer';
+  const l = link = new Link(secret, 'phone', (bytes) => { if (socket.readyState === WebSocket.OPEN) socket.send(bytes); }, (m) => { if (link === l) receive(m); }, () => socket.close());
+  socket.onopen = () => { socket.send(l.hello); load(); };
+  socket.onmessage = ({ data }) => l.read(new Uint8Array(data));
+  socket.onclose = ({ code }) => {
+    if (ws !== socket) return;
+    disconnect();
+    setLine({ 4404: 'absent', 4429: 'plein' }[code] ?? 'connexion');
+    retry = setTimeout(connect, Math.min(20000, 1000 * 2 ** tries++));
+  };
+}
+function disconnect() {
+  const socket = ws;
+  ws = link = null;
+  socket?.close();
+  for (const { reject } of calls.values()) reject(new Error('Connexion perdue. Réessaie dans un instant.'));
+  calls.clear();
+}
+async function load() {
+  try { Object.assign(S, await ask('init')); } catch { return; }
+  tries = 0;
+  S.line = null;
+  if (screen.pane && !paneOf(screen)) return go({}, true); // closed meanwhile
+  draw();
+}
+// Out of sight, a phone cuts connections without a word: better to leave, and to come back when looked at.
+document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(retry); disconnect(); } else { tries = 0; setLine('connexion'); connect(); } });
+
+function ask(call, ...args) {
+  return new Promise((resolve, reject) => {
+    if (!link) return reject(new Error('Ton PC n’est pas connecté.'));
+    calls.set(++lastCall, { resolve, reject });
+    link.send({ id: lastCall, call, args });
+  });
+}
+/** ask(), with failures shown. */
+const call = (...a) => ask(...a).catch((e) => { toast(e.message, true); throw e; });
+
+function receive({ id, value, error, event, payload }) {
+  if (id !== undefined) {
+    const waiting = calls.get(id);
+    calls.delete(id);
+    return error === undefined ? waiting?.resolve(value) : waiting?.reject(new Error(error));
+  }
+  const here = payload.paneId === screen.pane;
+  if (event === 'screen' && here && term) { term.reset(); term.write(payload.screen); }
+  if (event === 'data' && here) term?.write(payload.data);
+  if (event === 'taken' && here) { toast('Le terminal est repris sur le PC.'); go({}, true); }
+  if (event === 'paneGone') {
+    const p = S.projects.find((x) => x.id === payload.projectId);
+    if (p) p.panes = p.panes.filter((x) => x.id !== payload.paneId);
+    if (here) go({}, true); else update();
+  }
+  if (event === 'pane') {
+    const p = S.projects.find((x) => x.id === payload.projectId);
+    if (!p) return load(); // a project made since
+    const i = p.panes.findIndex((x) => x.id === payload.id), before = p.panes[i];
+    if (i < 0) p.panes.push(payload); else p.panes[i] = payload;
+    if (payload.id === screen.pane && before?.live !== payload.live) draw(); else update();
+  }
+}
+
+// --- Screens ---------------------------------------------------------------------------------------
+// screen: {} the projects, { project, add: true } a new agent, { project, pane } an agent. Kept in the history: the phone's own Back works.
+let screen = history.state ?? {}, term = null, fit = null, update = () => {};
+const paneOf = ({ project, pane }) => S.projects.find((p) => p.id === project)?.panes.find((x) => x.id === pane);
+function go(next, replace = false) { history[replace ? 'replaceState' : 'pushState'](next, ''); screen = next; draw(); }
+addEventListener('popstate', (e) => { screen = e.state ?? {}; draw(); });
+const back = () => button('', 'home', () => go({}, true), 'ghost', { title: 'Retour aux projets' });
+
+function draw() {
+  if (term) { term.dispose(); term = null; if (link) ask('unwatch').catch(() => {}); }
+  update = () => {};
+  const line = S.line && h('p.line', { role: 'status' }, LINES[S.line]);
+  if (!S.pc) return fill($app, h('header.top', {}, h('div', {}, h('span.brand', {}, 'BWO Vibe', h('i', {}, '.')))), line);
+  if (screen.pane && paneOf(screen)) return agent(line, paneOf(screen));
+  const project = screen.add && S.projects.find((p) => p.id === screen.project);
+  if (project) return newAgent(line, project);
+  home(line);
+}
+
+function home(line) {
+  const list = h('div.scroll');
+  fill($app, h('header.top', {}, h('div', {}, h('span.brand', {}, 'BWO Vibe', h('i', {}, '.')), h('small', {}, S.pc))), line, list);
+  (update = () => fill(list, S.projects.map((p) => h('section', {},
+    h('div.game-head', {}, cube(p.id, 32), h('h2', {}, p.name), button('Agent', 'plus', () => go({ project: p.id, add: true }), '', { 'aria-label': `Ajouter un agent à ${p.name}` })),
+    p.panes.map((x) => h('button.agent', { 'data-state': x.state, onclick: () => go({ project: p.id, pane: x.id }) }, h('i.dot'),
+      h('span', {}, h('strong', {}, x.mission || x.name), h('small', {}, [x.mission && x.name, (x.state === 'working' && x.activity) || STATES[x.state]].filter(Boolean).join(' · '))))))),
+    !S.projects.length && h('p.muted', {}, 'Aucun projet. Crée ton jeu sur le PC, il apparaîtra ici.')))();
+}
+
+const draft = { role: 'general', text: '' };
+function newAgent(line, project) {
+  const send = h('button.btn.primary.big', { type: 'submit' }, 'Lancer l’agent');
+  fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, 'Nouvel agent'), h('small', {}, project.name))), line,
+    h('form.scroll', { onsubmit: async (e) => {
+      e.preventDefault();
+      send.disabled = true;
+      try {
+        const pane = await call('start', project.id, draft.role, draft.text);
+        draft.text = '';
+        if (!paneOf({ project: project.id, pane: pane.id })) project.panes.push(pane);
+        go({ project: project.id, pane: pane.id }, true);
+      } catch { send.disabled = false; }
+    } },
+      h('textarea', { rows: 4, value: draft.text, placeholder: 'Que doit-il faire ?', 'aria-label': 'Mission de l’agent', oninput: (e) => { draft.text = e.target.value; } }, draft.text), send,
+      h('section', {}, Object.entries(S.roles).map(([k, r]) => h('label.pick', {}, h('input', { type: 'radio', name: 'role', checked: draft.role === k, onchange: () => { draft.role = k; } }), h('span', {}, r.label, h('small', {}, r.hint)))))));
+}
+
+const KEYS = [['1', '1'], ['2', '2'], ['3', '3'], ['↑', 'haut', 'Haut'], ['↓', 'bas', 'Bas'], ['Entrée', 'entree'], ['Échap', 'echap'], ['Tab', 'tab'], ['⇧ Tab', 'maj-tab', 'Majuscule Tab'], ['←', 'gauche', 'Gauche'], ['→', 'droite', 'Droite'], ['Ctrl C', 'ctrl-c']];
+function agent(line, first) {
+  const { id, projectId } = first, now = () => paneOf({ project: projectId, pane: id }) ?? first;
+  const title = h('div'), view = h('div.view');
+  const input = h('textarea', { rows: 1, 'aria-label': 'Message pour l’agent' });
+  const close = button('', 'trash', async () => { if (await confirmBox(`Fermer ${now().name} ?`, 'Son travail en cours s’arrête et sa conversation ne sera plus proposée.', 'Fermer')) call('close', projectId, id).catch(() => {}); }, 'ghost', { title: 'Fermer cet agent' });
+  const send = button('', 'upload', async () => {
+    if (!input.value.trim()) return;
+    send.disabled = true;
+    try {
+      const sent = await call('say', id, input.value, now().state === 'waiting');
+      input.value = '';
+      if (sent === 'en attente') toast('L’agent lira ton message à la fin de ce qu’il fait.');
+      if (sent === 'tapé') toast('Réponse écrite. Touche Entrée pour l’envoyer.');
+    } catch { /* shown; the text stays */ } finally { send.disabled = false; }
+  }, 'primary', { title: 'Envoyer' });
+  const live = first.live;
+  fill($app, h('header.top', {}, back(), title, close), line, view,
+    live && h('div.keys', {}, KEYS.map(([label, key, name]) => button(label, null, () => call('key', id, key).catch(() => {}), '', { 'aria-label': name ?? label }))),
+    live && h('div.say', {}, input, send));
+  (update = () => {
+    const p = now();
+    fill(title, h('strong', {}, p.mission || p.name), h('small', {}, (p.state === 'working' && p.activity) || STATES[p.state]));
+    input.placeholder = p.type !== 'claude' ? 'Commande' : p.state === 'waiting' ? 'Ta réponse, puis Entrée' : 'Ton message';
+  })();
+  if (!live) return view.append(h('div.pane-off', {}, h('p', {}, first.type === 'claude' ? 'Cet agent est arrêté.' : 'Ce terminal est fermé.'), button(first.type === 'claude' ? 'Reprendre' : 'Rouvrir', 'play', () => call('resume', projectId, id).catch(() => {}), 'primary')));
+  if (S.line) return;
+
+  const el = h('div.term');
+  view.append(el);
+  const t = term = new Terminal({ fontSize: 12, fontFamily: '"Cascadia Mono", ui-monospace, Menlo, Consolas, monospace', theme: { background: '#14110f', foreground: '#eee6de', cursor: '#ff7a1a' }, scrollback: 2000, disableStdin: true }); // the keys are below: a phone's keyboard does not suit a terminal
+  t.loadAddon(fit = new FitAddon());
+  t.open(el);
+  scrollWithFinger(el, t, id);
+  let size = '';
+  const measure = () => {
+    if (term !== t) return;
+    fit.fit();
+    if (size !== (size = `${t.cols}x${t.rows}`)) call('watch', id, t.cols, t.rows).catch(() => {});
+  };
+  measure();
+  let timer;
+  new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(measure, 250); }).observe(el);
+}
+
+function scrollWithFinger(el, t, id) {
+  let y = 0;
+  el.addEventListener('touchstart', (e) => { y = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    const full = t.buffer.active.type === 'alternate'; // the program scrolls by itself, a page at a time
+    const step = full ? el.clientHeight / 3 : el.clientHeight / t.rows;
+    const n = Math.trunc((y - e.touches[0].clientY) / step);
+    if (!n) return;
+    y -= n * step;
+    if (full) ask('key', id, n > 0 ? 'page-bas' : 'page-haut').catch(() => {}); else t.scrollLines(n);
+  }, { passive: true });
+}
+
+// The keyboard covers the page instead of shrinking it: follow what is really visible.
+const seen = () => { document.body.style.setProperty('--seen', `${visualViewport.height}px`); scrollTo(0, 0); };
+visualViewport.addEventListener('resize', seen); seen();
+
+readCode();
+draw();
+connect();

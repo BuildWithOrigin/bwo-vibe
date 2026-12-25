@@ -69,12 +69,18 @@ export function go(id, section = S.section) {
   draw();
 }
 
-async function openProject(id, section = 'agents') {
+/** Opens a project's tab, without going to it. */
+async function join(id) {
   const { panes, holder } = await call('openProject', id);
+  if (S.open.includes(id)) return; // opened here and from a phone at once
   S.holders[id] = holder;
   agentsUI.load(id, panes);
   S.open.push(id);
   countReviews(id);
+  drawTopbar();
+}
+async function openProject(id, section = 'agents') {
+  await join(id);
   go(id, section);
 }
 
@@ -194,6 +200,24 @@ function accounts(s) {
   return h('div', {}, h('h3', {}, 'Comptes Claude'), rows, pick);
 }
 
+let reloadPhone; // of the settings dialog opened last
+/** Letting a phone in: immediate, like the accounts. */
+function phone() {
+  const box = h('div.accounts');
+  let shown = false; // the code is a key: seen only when asked for
+  const show = (p) => {
+    const state = { arret: '', connexion: 'Connexion au relais…', pret: p.count ? `${p.count} téléphone${p.count > 1 ? 's' : ''} connecté${p.count > 1 ? 's' : ''}` : shown ? 'Prêt : scanne le code avec ton téléphone' : 'Activé, aucun téléphone connecté' }[p.state];
+    fill(box, !p.qr ? [h('small', {}, 'Lance des agents et réponds-leur depuis ton téléphone, où que tu sois. Ce PC doit rester allumé, avec BWO Vibe ouvert.'), button('Activer', 'link', () => set(true))] : [
+      shown && h('img.qr', { src: `data:image/svg+xml,${encodeURIComponent(p.qr)}`, alt: 'QR code à scanner avec ton téléphone' }), h('strong', {}, state),
+      h('small', {}, 'Qui a ce code commande tes agents, donc ton PC : ne le montre à personne. Tant que l’accès est activé, le PC ne se met pas en veille.'),
+      h('div.row', {}, button(shown ? 'Cacher le code' : 'Afficher le code', 'link', () => { shown = !shown; show(p); }), button('Désactiver', 'x', () => set(false)), button('Nouveau code', 'redo', async () => { if (await confirmBox('Créer un nouveau code ?', 'Les téléphones déjà reliés perdent l’accès : il faudra scanner le nouveau code.', 'Nouveau code')) set(true); }))]);
+  };
+  const set = async (on) => { const p = await call('setPhone', on); shown = on; show(p); };
+  reloadPhone = async () => { if (box.isConnected) show(await call('phone')); };
+  call('phone').then(show);
+  return h('div', {}, h('h3', {}, 'Téléphone'), box);
+}
+
 function settings() {
   return modal((close) => {
     const s = { ...S.settings };
@@ -204,6 +228,7 @@ function settings() {
       h('label', {}, 'Modèle pour le code, la 3D et les effets', select(MODELS, s.model, (v) => { s.model = v; })),
       h('label', {}, 'Modèle pour les images, les interfaces et la charte', select(MODELS, s.visualModel, (v) => { s.visualModel = v; })),
       accounts(s),
+      phone(),
       h('label', {}, 'Permissions des nouveaux agents', select(MODES, s.mode, (v) => { s.mode = v; })),
       h('label', {}, 'Thème', select(THEMES, s.theme, (v) => { s.theme = v; }, 'Thème')),
       h('label', {}, 'Taille du texte des terminaux', h('input', { type: 'number', min: '9', max: '24', value: String(s.fontSize), oninput: (e) => { s.fontSize = +e.target.value; } })),
@@ -251,6 +276,8 @@ window.bwo.on((type, d) => {
   if (type === 'pane') { if (S.open.includes(d.projectId)) { agentsUI.onPane(d); drawTopbar(); } }
   if (type === 'paneGone') { agentsUI.onGone(d); drawTopbar(); }
   if (type === 'holder') S.holders[d.projectId] = d.holder;
+  if (type === 'phone') return reloadPhone?.();
+  if (type === 'opened') return S.open.includes(d.projectId) || join(d.projectId);
   if (type === 'update') { S.update = d; drawTopbar(); }
   if (type === 'tools') S.tools = d;
   if (type === 'files') countReviews(d.projectId);

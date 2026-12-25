@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import pty from 'node-pty';
+import headless from '@xterm/headless';
+import { SerializeAddon } from '@xterm/addon-serialize';
 import { tools, killTree } from './tools.js';
 import { writeJson } from './store.js';
 import { serverInfo } from './server.js';
@@ -41,8 +43,8 @@ export class Agents {
   }
 
   static view(p) {
-    const { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account } = p;
-    return { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account, live: !!p.pty };
+    const { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account, lent } = p;
+    return { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account, live: !!p.pty, lent };
   }
   list(projectId) {
     const live = [...this.panes.values()].filter((p) => p.projectId === projectId);
@@ -106,8 +108,11 @@ export class Agents {
     }
     const term = pane.pty = pty.spawn(file, args, { name: 'xterm-256color', cols: 100, rows: 30, cwd: project.dir, env: { ...agentEnv(accountDir), COLORTERM: 'truecolor' } });
     Object.assign(pane, { state: pane.type === 'claude' ? 'idle' : 'shell', activity: '', queue: [], pending: prompt || undefined, asking: new Set() });
+    pane.lent = undefined;
+    pane.screen = new headless.Terminal({ cols: 100, rows: 30, scrollback: 1000, allowProposedApi: true }); // what a phone joining later is shown
+    pane.screen.loadAddon(pane.serializer = new SerializeAddon());
     this.panes.set(pane.id, pane);
-    term.onData((data) => this.emit('data', { paneId: pane.id, data }));
+    term.onData((data) => { pane.screen.write(data); this.emit('data', { paneId: pane.id, data }); });
     term.onExit(() => {
       if (pane.pty !== term) return;
       pane.pty = null;
@@ -171,7 +176,21 @@ export class Agents {
   }
   resize(id, cols, rows) {
     const p = this.panes.get(id);
-    if (p?.pty && cols > 1 && rows > 1) p.pty.resize(Math.floor(cols), Math.floor(rows));
+    if (p?.pty && !p.lent && cols > 1 && rows > 1) this.#size(p, Math.floor(cols), Math.floor(rows));
+  }
+  #size(p, cols, rows) { p.pty?.resize(cols, rows); p.screen.resize(cols, rows); }
+  /** Gives a pane the size of a phone, or gives it back (null): the window then sets its own size again. */
+  lend(id, size) {
+    const p = this.panes.get(id);
+    if (!p) return;
+    if (size) this.#size(p, size.cols, size.rows);
+    this.#set(p, { lent: size ?? undefined });
+  }
+  /** What a pane shows now, as text that draws it again. */
+  screen(id) {
+    const p = this.panes.get(id);
+    if (!p) throw new Error('Cet agent n’est pas ouvert.');
+    return new Promise((resolve) => { p.screen.write('', () => resolve(p.serializer.serialize())); });
   }
 
   /** Sends a message once the agent's turn is over, never into an open permission prompt. */

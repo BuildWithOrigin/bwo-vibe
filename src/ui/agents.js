@@ -13,6 +13,7 @@ export const panesOf = (id) => [...(of(id)?.panes.values() ?? [])];
 export function load(id, panes) {
   const tabs = [...new Set(['principal', ...panes.map((p) => p.tab)])];
   store.set(id, { panes: new Map(panes.map((p) => [p.id, p])), tab: panes.find((p) => p.live)?.tab ?? panes[0]?.tab ?? 'principal', tabs, max: null, broadcast: false, seen: new Set() });
+  for (const p of panes) if (p.live) terminal(p); // started from a phone just before: nothing it writes is lost
 }
 export function unload(id) { for (const p of panesOf(id)) dropTerm(p.id); store.delete(id); }
 function dropTerm(id) { terms.get(id)?.term.dispose(); terms.delete(id); }
@@ -51,7 +52,7 @@ function terminal(pane) {
 }
 function resize(id) {
   const t = terms.get(id);
-  if (!t?.el.isConnected || t.el.clientWidth < 40 || t.el.clientHeight < 30) return;
+  if (!t?.el.isConnected || t.lent || t.el.clientWidth < 40 || t.el.clientHeight < 30) return;
   t.fit.fit();
   if (t.cols !== t.term.cols || t.rows !== t.term.rows) { t.cols = t.term.cols; t.rows = t.term.rows; window.bwo.call('resize', id, t.cols, t.rows); }
 }
@@ -65,6 +66,9 @@ export function onPane(p) {
   st.panes.set(p.id, p);
   if (!st.tabs.includes(p.tab)) st.tabs.push(p.tab);
   if (p.live) terminal(p);
+  // On a phone, the terminal has the phone's size; back here, it takes its place again.
+  const t = terms.get(p.id);
+  if (t && p.lent) { t.lent = true; t.term.resize(p.lent.cols, p.lent.rows); } else if (t?.lent) { t.lent = false; t.cols = null; resize(p.id); }
 }
 export function onGone({ projectId, paneId }) { of(projectId)?.panes.delete(paneId); dropTerm(paneId); if (of(projectId)?.max === paneId) of(projectId).max = null; }
 
@@ -136,7 +140,7 @@ export function mount(body, p) {
     if (!el) return;
     const holds = S.holders[p.id]?.id === pane.id;
     // Rebuilt only when needed: a button replaced under the mouse misses its click.
-    const key = JSON.stringify([pane.state, pane.mission, pane.name, holds, st.max]);
+    const key = JSON.stringify([pane.state, pane.mission, pane.name, holds, st.max, !!pane.lent]);
     if (el.key === key) { const a = el.querySelector('.activity'); a.title = pane.activity ?? ''; a.textContent = pane.activity || STATES[pane.state]; return; }
     el.key = key;
     if (pane.state !== 'done') st.seen.delete(pane.id);
@@ -144,6 +148,7 @@ export function mount(body, p) {
     el.parentElement.classList.toggle('seen', st.seen.has(pane.id));
     fill(el, h('i.dot'), h('strong', {}, pane.mission || pane.name), pane.mission && h('small', {}, pane.name), pane.account && h('small.account', { title: 'Compte Claude' }, S.accounts.find((a) => a.id === pane.account)?.name), h('span.activity', { title: pane.activity ?? '' }, pane.activity || STATES[pane.state]),
       ['waiting', 'done', 'error'].includes(pane.state) && h('b.state', {}, STATES[pane.state]), holds && h('b.state.studio', {}, 'Studio'),
+      pane.lent && button('Sur le téléphone : reprendre ici', null, () => call('takeBack', pane.id), 'tiny'),
       button('', 'max', () => { st.max = st.max === pane.id ? null : pane.id; draw(); }, 'ghost tiny', { title: st.max === pane.id ? 'Réduire' : 'Agrandir' }),
       button('', 'dots', (e) => menu(e.currentTarget, [
         pane.type === 'claude' && ['Redémarrer et reprendre', 'redo', () => resume(pane)],

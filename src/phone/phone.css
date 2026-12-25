@@ -1,0 +1,17 @@
+/* On top of the app's own style (base.css). */
+:root { font-size: 16px; }
+body { height: var(--seen, 100dvh); background: var(--page); overscroll-behavior: none; }
+#app { display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.btn { min-height: 44px; } textarea, select { font-size: 16px !important; } /* smaller, iOS zooms in */
+.top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; min-height: 60px; } .top > div { flex: 1; min-width: 0; } .top strong, .top small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line { padding: 8px 16px; background: var(--ask); }
+.scroll { padding: 4px 16px 24px; display: grid; gap: 22px; align-content: start; } .scroll section { display: grid; gap: 8px; } .scroll > textarea { min-height: 110px; resize: none; }
+.game-head { display: flex; align-items: center; gap: 10px; } .game-head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.agent { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 14px; background: var(--box); border: 1px solid transparent; border-radius: 12px; text-align: left; } .agent > span { flex: 1; min-width: 0; } .agent strong, .agent small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-state=waiting].agent { border-color: var(--wait); } [data-state=working] > .dot { background: var(--accent); animation: pulse 1.8s infinite; } [data-state=waiting] > .dot { background: var(--wait); } [data-state=done] > .dot { background: var(--ok); } [data-state=error] > .dot { background: var(--bad); }
+.pick { display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 56px; background: var(--box); border: 1px solid transparent; border-radius: 12px; } .pick:has(:checked) { border-color: var(--accent); } .pick input { accent-color: var(--accent); width: 20px; height: 20px; margin: 0; } .pick small { display: block; }
+.view { flex: 1; min-height: 0; position: relative; background: var(--term); display: flex; } .term { min-width: 0; touch-action: none; } .term .xterm { padding: 4px 0 0 6px; }
+.pane-off { inset: 0; }
+.keys { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px 0; scrollbar-width: none; } .keys .btn { padding: 5px 13px; flex: none; min-width: 44px; }
+.say { display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px; } .say textarea { flex: 1; resize: none; border-radius: 12px; padding: 10px 12px; field-sizing: content; min-height: 44px; max-height: 30vh; }
+#toasts { left: 12px; right: 12px; bottom: 130px; justify-items: center; }
