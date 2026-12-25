@@ -31,7 +31,7 @@ const LINKS = {
   studio: 'https://create.roblox.com/', git: 'https://git-scm.com/download/win', creator: 'https://create.roblox.com/dashboard/creations', mcp: 'https://create.roblox.com/docs/studio/mcp',
 };
 const PAGE = 'bwo://app/src/ui/index.html';
-const RELAY = process.env.BWO_RELAY ?? 'https://relais.invalid';
+const RELAY = process.env.BWO_RELAY ?? 'https://bwo-vibe.bwo-vibe-relay.workers.dev';
 
 // Window buttons, in the colours of style.css.
 const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, sombre: { color: '#14100d', symbolColor: '#b09f91', height: 44 } };
