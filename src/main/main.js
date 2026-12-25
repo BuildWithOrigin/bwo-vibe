@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, nativeTheme, powerSaveBlocker, protocol, shell } from 'electron';
+import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, powerSaveBlocker, protocol, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +10,9 @@ import { createAccountDir, accountStatus, signIn, signOut } from './accounts.js'
 import { History } from './history.js';
 import { startServer } from './server.js';
 import { Phones, phoneCommands } from './phone.js';
-import { picture } from './picture.js';
+import { picture, gamePicture, savePhoto } from './picture.js';
+import { Push } from './push.js';
+import { nextAccount } from './limit.js';
 import { newSecret } from '../phone/link.js';
 import { makeToolset, publishImage, captureStudio, linkedStudio } from './toolset.js';
 import { detectTools, tools, run } from './tools.js';
@@ -37,7 +39,8 @@ const RELAY = process.env.BWO_RELAY ?? 'https://bwo-vibe.bwo-vibe-relay.workers.
 // Window buttons, in the colours of style.css.
 const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, sombre: { color: '#14100d', symbolColor: '#b09f91', height: 44 } };
 
-let win, projects, agents, history, phones, awake, newsAfter, leaving = false;
+let win, projects, agents, history, phones, push, awake, newsAfter, leaving = false;
+const limits = new Map(); // Claude account id -> end of its usage limit (ms)
 const drawings = new Map(); // asked of the window: id -> its answer
 const open = new Map(); // project id -> folder watcher
 
@@ -55,6 +58,7 @@ const emit = (type, payload) => { if (win && !win.isDestroyed()) win.webContents
 function changed(projectId) { emit('files', { projectId }); }
 
 function attention(pane, title, body, section = 'assets') {
+  phones.notify({ title, body, tag: pane.id, screen: { project: pane.projectId, ...(section === 'assets' ? { review: true } : { pane: pane.id }) } });
   if (win.isFocused() || !Notification.isSupported()) return;
   const n = new Notification({ title, body });
   n.on('click', () => { win.show(); win.focus(); emit('goto', { projectId: pane.projectId, section }); });
@@ -101,6 +105,35 @@ function draw(projectId, rel, kind) {
   });
 }
 
+/** An account is used up: another takes over if the user wants it so, otherwise they are told. */
+async function onLimit(pane) {
+  const from = pane.account ?? '';
+  limits.set(from, pane.limit.until ?? Date.now() + 3600e3);
+  if (projects.state.settings.autoRelay) try {
+    const to = nextAccount(await api.accounts(), from, limits);
+    if (to) {
+      const next = api.handOver(pane.projectId, pane.id, to.id);
+      const text = `Le compte « ${to.name} » prend la suite : ${next.name}.`;
+      emit('toast', { text: `${pane.name} a atteint sa limite. ${text}` });
+      return attention(next, `${pane.name} a atteint sa limite`, text, 'agents');
+    }
+  } catch { /* closed or handed over by the user meanwhile */ }
+  if (pane.limit) attention(pane, `${pane.name} s’est arrêté`, pane.activity, 'agents');
+}
+
+const WINGET = { codex: 'OpenAI.Codex', rojo: 'Rojo.Rojo', blender: 'BlenderFoundation.Blender', studio: 'Roblox.RobloxStudio', git: 'Git.Git' };
+/** Installs a tool in a window the user can follow, then looks for it. Without winget (old Windows 10), its web page opens instead. */
+async function installTool(key) {
+  let command;
+  if (key === 'claude') command = 'irm https://claude.ai/install.ps1 | iex'; // Anthropic's own installer: unlike winget's, it keeps itself up to date
+  else if (Object.hasOwn(WINGET, key) && await run('winget', ['--version'], { windowsHide: true, timeout: 10000 }).then(() => true, () => false)) command = `winget install --id ${WINGET[key]} -e --source winget --accept-source-agreements --accept-package-agreements`;
+  if (!command) { api.link(key); return tools; }
+  // In plain sight: an encoded command or a policy bypass looks like a virus, and Windows may block it.
+  const script = `${command}; if (-not $? -or $LASTEXITCODE) { Read-Host 'Installation interrompue. Appuie sur Entree pour fermer' }`;
+  await run('cmd.exe', ['/d', '/s', '/c', `"start "BWO Vibe" /wait powershell -NoProfile -Command "${script}""`], { windowsHide: true, windowsVerbatimArguments: true }).catch(() => {}); // window closed: the detection tells
+  return detectTools(true);
+}
+
 /** Looks for the agent's program again when it is missing: it may just have been installed. */
 async function findAgent(model) {
   if (model === CHATGPT ? !codexReady() : !tools.claude) emit('tools', await detectTools(true));
@@ -118,6 +151,7 @@ async function modelFor(role, asked) {
 
 /** Lets phones in, or not. The computer stays awake meanwhile, screen aside: asleep, it cannot be reached. */
 function setPhone(secret) {
+  if (secret !== projects.state.phone) push.clear();
   if (secret) projects.state.phone = secret; else delete projects.state.phone;
   projects.save();
   if (awake !== undefined) powerSaveBlocker.stop(awake);
@@ -133,8 +167,8 @@ const api = {
   copy: (text) => clipboard.writeText(String(text)),
   pasteText: () => clipboard.readText(),
   saveSettings: (s) => {
-    const { projectsDir, model, visualModel, account, mode, fontSize, theme } = { ...projects.state.settings, ...s };
-    projects.state.settings = { projectsDir, model, visualModel, account: projects.state.accounts.some((a) => a.id === account) ? account : '', mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: ['clair', 'sombre'].includes(theme) ? theme : 'auto' };
+    const { projectsDir, model, visualModel, account, mode, fontSize, theme, autoRelay } = { ...projects.state.settings, ...s };
+    projects.state.settings = { projectsDir, model, visualModel, account: projects.state.accounts.some((a) => a.id === account) ? account : '', mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: ['clair', 'sombre'].includes(theme) ? theme : 'auto', autoRelay: !!autoRelay };
     projects.save();
     showTheme();
     return projects.state.settings;
@@ -323,6 +357,7 @@ const api = {
   openPlace: async (id) => { const file = await st.placeFile(projects.get(id)); const err = await shell.openPath(file); if (err) throw new Error(err); return path.basename(file); },
   rojoStart: (id) => { st.rojoStart(projects.get(id), () => emit('game', { projectId: id })); },
   rojoStop: (id) => st.rojoStop(id),
+  installTool,
   installRojoPlugin: async () => { await run(tools.rojo, ['plugin', 'install'], { windowsHide: true }); return detectTools(); },
   play: async (id, start) => {
     const holder = agents.holder(id);
@@ -378,12 +413,13 @@ else {
     const runDir = path.join(userData, 'agents');
     fs.rmSync(runDir, { recursive: true, force: true }); // leftovers of a crash
     agents = new Agents(projects, runDir, emit, (project, pane) => {
-      if (pane.limit) attention(pane, `${pane.name} s’est arrêté`, pane.activity, 'agents');
+      if (pane.limit) onLimit(pane);
       if (tools.git) history.snapshot(project, `${pane.name}${pane.mission ? ` : ${pane.mission}` : ''}`).catch(() => {});
     });
+    push = new Push(projects);
     phones = new Phones({
-      relay: RELAY, agents,
-      commands: phoneCommands({ version: app.getVersion(), projects, agents, api, picture: (project, a) => picture(project, a, (rel, kind) => draw(project.id, rel, kind)), open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
+      relay: RELAY, agents, push, here: () => !!win?.isFocused() && powerMonitor.getSystemIdleTime() < 60,
+      commands: phoneCommands({ version: app.getVersion(), projects, agents, api, push, gamePicture, savePhoto, picture: (project, a) => picture(project, a, (rel, kind) => draw(project.id, rel, kind)), open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
       onState: (s) => emit('phone', s), onJoin: () => emit('toast', { text: 'Un téléphone est connecté à BWO Vibe.' }),
     });
     await detectTools();

@@ -51,7 +51,7 @@ test('phone: a message never answers a question it was not written for', async (
   t.after(() => agents.panes.clear());
   const written = [], pane = { id: 'p1', projectId: project.id, type: 'claude', name: 'A', state: 'waiting', started: true, queue: [], asking: new Set(), pty: { write: (d) => written.push(d) } };
   agents.panes.set('p1', pane);
-  const does = phoneCommands({ version: '1', projects, agents, open: (id) => opened.push(id), api: { startAgent: (o) => started.push(o), hasChatgpt: () => false, verdict: (...a) => { judged.push(a); return 0; } }, picture: (_p, a) => a.path }), judged = [];
+  const does = phoneCommands({ version: '1', projects, agents, open: (id) => opened.push(id), api: { startAgent: (o) => started.push(o), hasChatgpt: () => false, verdict: (...a) => { judged.push(a); return 0; }, runJob: (...a) => made.push(a) }, push: { key: 'k' }, picture: (_p, a) => a.path }), judged = [], made = [];
   assert.throws(() => does.say('p1', '1 chose à changer', false));
   assert.deepEqual(written, []);
   assert.equal(does.say('p1', 'oui\x1b[201~\r\n', true), 'tapé'); // no key hidden in the text, and no Enter
@@ -65,6 +65,12 @@ test('phone: a message never answers a question it was not written for', async (
   does.start(project.id, 'code', ' Fais un saut ');
   assert.deepEqual([opened, started], [[project.id], [{ projectId: project.id, role: 'code', prompt: 'Fais un saut', model: undefined, account: undefined }]]);
   assert.throws(() => does.start(project.id, 'code', 'x', { model: 'constructor' }));
+
+  // The workshop only takes the photos the phone has sent.
+  const photo = '.bwo/references/photo-1a.jpg';
+  does.make(project.id, 'icone', ' Un dragon ', { variants: 2, refs: [photo] });
+  assert.deepEqual(made, [[project.id, { kind: 'icone', description: 'Un dragon', variants: 2, refs: [photo], model: undefined, account: undefined }]]);
+  for (const [kind, refs] of [['constructor', []], ['icone', ['C:/secret.txt']], ['icone', ['.bwo/references/../../x.jpg']]]) assert.throws(() => does.make(project.id, kind, 'x', { refs }));
 
   // Only what waits for an answer can be seen and judged.
   for (const f of ['a', 'b']) { fs.mkdirSync(path.join(project.dir, 'art/icones'), { recursive: true }); fs.writeFileSync(path.join(project.dir, `art/icones/${f}.png`), f); }

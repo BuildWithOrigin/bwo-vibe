@@ -1,5 +1,11 @@
 // What each version changes, for its users. The newest first; a release without its entry fails the tests.
 export const NEWS = [
+  { version: '0.8.0', items: [
+    'Ton téléphone te prévient quand un agent a besoin de toi, a terminé ou s’arrête. Active-le en bas de la page du téléphone.',
+    'Depuis le téléphone, vois ce que montre Roblox Studio et commande des créations dans l’Atelier, avec tes photos comme modèle.',
+    'Réglages, Comptes Claude : quand un compte atteint sa limite, un autre peut prendre la suite tout seul.',
+    'Les outils qui manquent s’installent depuis l’app, et un guide accompagne le premier lancement.',
+  ] },
   { version: '0.7.1', items: ['Le bouton « Mettre à jour » s’affiche dès qu’une version sort, même si l’app est déjà ouverte.'] },
   { version: '0.7.0', items: [
     'Depuis le téléphone, regarde les créations des agents, puis accepte-les ou fais-les refaire.',

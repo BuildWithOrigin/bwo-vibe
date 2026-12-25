@@ -17,4 +17,6 @@ body { height: var(--seen, 100dvh); background: var(--page); overscroll-behavior
 .choices:empty { display: none; } .todo { border-color: var(--wait); } .choices { display: grid; gap: 12px; } .choice { display: grid; gap: 6px; color: var(--muted); } .choice select { color: var(--text); min-height: 44px; }
 .line { display: grid; gap: 8px; }
 .judge { background: var(--box); border-radius: 14px; padding: 12px; } .judge textarea { resize: none; } .judge .btn { flex: 1; } .shot { display: grid; place-items: center; min-height: 180px; background: var(--deep); border-radius: 10px; overflow: hidden; } .shot img, .shot video { width: 100%; max-height: 70vh; object-fit: contain; } .shot small { padding: 16px; text-align: center; }
+.game-more { display: flex; gap: 8px; } .game-more .btn { flex: 1; } .shots { display: flex; flex-wrap: wrap; gap: 8px; } .shots button { padding: 0; } .shots img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; display: block; }
+.file { position: relative; } .file input { position: absolute; inset: 0; opacity: 0; font-size: 0; } .file:focus-within { outline: 2px solid var(--accent); }
 #toasts { left: 12px; right: 12px; bottom: 130px; justify-items: center; }

@@ -1,7 +1,7 @@
 // The phone's page: the projects of the PC, their agents, and one agent's terminal.
 import { Terminal } from './xterm.mjs';
 import { FitAddon } from './addon-fit.mjs';
-import { h, fill, icon, button, toast, confirmBox, promptBox, cube } from './util.js';
+import { h, fill, icon, button, toast, modal, confirmBox, promptBox, cube } from './util.js';
 import { Link, SECRET, roomOf } from './link.js';
 
 const STATES = { idle: 'Prêt', working: 'Au travail', waiting: 'Attend ta réponse', done: 'Terminé', interrupted: 'Interrompu', error: 'Erreur', exited: 'Arrêté', paused: 'En pause', shell: 'Terminal' };
@@ -11,23 +11,36 @@ const LINES = {
   absent: 'Ton PC ne répond pas. Vérifie qu’il est allumé, que BWO Vibe est ouvert et que l’accès au téléphone est activé. Si tu as créé un nouveau code, scanne-le.',
   plein: 'Trop de téléphones sont connectés à ce PC.',
 };
+const ACTIONS = { sans: true, absent: true }; // lines that offer to paste a code
 const S = { line: 'connexion', projects: [], roles: {}, pc: '' };
 const $app = document.getElementById('app');
 const dark = matchMedia('(prefers-color-scheme: dark)');
 const theme = () => { document.documentElement.dataset.theme = dark.matches ? 'sombre' : 'clair'; };
 theme(); dark.addEventListener('change', theme);
 
+const IPHONE = 'standalone' in navigator, INSTALLED = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
 // --- The code scanned on the PC --------------------------------------------------------------------
 let secret = null;
 function readCode() {
-  const code = location.hash.slice(1);
-  if (SECRET.test(code)) {
-    secret = code;
-    try { localStorage.setItem('code', code); } catch { /* private browsing: kept until the page closes */ }
-    history.replaceState(null, '', '/'); // not left in the address bar or the history
-  } else try { secret ??= localStorage.getItem('code'); } catch { /* same */ }
+  const code = location.hash.slice(1), kept = (k) => { try { return localStorage.getItem(k); } catch { return null; } }; // private browsing: nothing is kept
+  secret ??= kept('code');
+  if (!SECRET.test(code)) return;
+  if (!INSTALLED || !secret || kept('icone') !== code) keepCode(code); // an icon on the home screen gives its first code again at each start
+  if (INSTALLED) try { localStorage.setItem('icone', code); } catch { /* same */ }
+  history.replaceState(history.state, '', '/'); // not left in the address bar or the history
 }
-addEventListener('hashchange', () => { readCode(); disconnect(); connect(); });
+function keepCode(code) {
+  secret = code;
+  try { localStorage.setItem('code', code); } catch { /* kept until the page closes */ }
+}
+/** For the icon on an iPhone's home screen, which shares nothing with Safari. */
+async function pasteCode() {
+  const code = /(?:^|#)([\w-]{43})$/.exec((await promptBox('Coller le code', 'Le lien ou le code copié', '', 'Se connecter') ?? '').trim())?.[1];
+  if (!code) return;
+  keepCode(code); disconnect(); tries = 0; setLine('connexion'); connect();
+}
+addEventListener('hashchange', () => { if (!SECRET.test(location.hash.slice(1))) return; readCode(); disconnect(); connect(); });
 
 // --- Connection ------------------------------------------------------------------------------------
 let ws = null, link = null, tries = 0, retry, calls = new Map(), lastCall = 0;
@@ -63,9 +76,51 @@ async function load() {
   try { Object.assign(S, await ask('init')); } catch { return; }
   tries = 0;
   S.line = null;
+  keepSubscribed();
   if (screen.pane && !paneOf(screen)) return go({}, true); // closed meanwhile
   draw();
 }
+// --- Notices ---------------------------------------------------------------------------------------
+const canNotify = 'serviceWorker' in navigator && 'PushManager' in window;
+const worker = canNotify ? navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).catch(() => null) : null;
+if (canNotify) navigator.serviceWorker.addEventListener('message', (e) => go(e.data ?? {}));
+const subscribed = async () => (await worker)?.pushManager.getSubscription();
+const keyOf = (s) => btoa(String.fromCharCode(...new Uint8Array(s.options.applicationServerKey))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+async function subscribe() {
+  const { pushManager } = await worker;
+  return ask('subscribe', (await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: S.push })).toJSON());
+}
+/** The PC may have forgotten this phone (new code), or be another one. */
+async function keepSubscribed() {
+  const s = S.push && await subscribed();
+  if (!s) return;
+  if (keyOf(s) !== S.push) await s.unsubscribe();
+  subscribe().catch(() => {}); // asked for again by the button
+}
+function notices() {
+  const box = h('section');
+  const show = async () => {
+    const on = canNotify && Notification.permission === 'granted' && await subscribed();
+    fill(box, on ? h('div.game-head', {}, h('span.muted', { style: { flex: 1 } }, 'Notifications activées'), button('Désactiver', 'x', async () => { try { await call('unsubscribe'); await on.unsubscribe(); } catch { /* shown */ } show(); }, 'ghost'))
+      : canNotify && Notification.permission === 'denied' ? h('p.muted', {}, 'Les notifications de BWO Vibe sont bloquées dans les réglages de ton téléphone ou du navigateur.')
+        : (canNotify || (IPHONE && !INSTALLED)) && button('Me prévenir quand un agent a besoin de moi', 'cloche', canNotify ? turnOn : onIphone));
+  };
+  const turnOn = async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { if (await Notification.requestPermission() === 'granted') await subscribe(); } catch (err) { toast(`Impossible d’activer les notifications : ${err.message}`, true); }
+    show();
+  };
+  show();
+  return box;
+}
+/** Safari only allows notices to a page put on the home screen. */
+function onIphone() {
+  history.replaceState(history.state, '', `/#${secret}`); // the icon opens this address
+  modal((close) => [h('h2', {}, 'Une étape sur iPhone'), h('ol', {}, ['Touche le bouton Partager de Safari.', 'Choisis « Sur l’écran d’accueil ».', 'Ouvre BWO Vibe depuis sa nouvelle icône, puis active les notifications.'].map((t) => h('li', {}, t))),
+    h('p.muted', {}, 'Si l’icône demande un code, copie-le ici, puis colle-le là-bas. Ce code donne la main sur ton PC : ne l’envoie à personne.'),
+    h('div.row.end', {}, button('Copier le code', 'link', () => navigator.clipboard.writeText(secret).then(() => toast('Code copié'), () => toast('Copie impossible.', true))), button('Compris', null, () => close(), 'primary'))]);
+}
+
 // Out of sight, a phone cuts connections without a word: better to leave, and to come back when looked at.
 document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(retry); disconnect(); } else { tries = 0; setLine('connexion'); connect(); } });
 
@@ -108,7 +163,7 @@ function receive({ id, value, error, event, payload }) {
 }
 
 // --- Screens ---------------------------------------------------------------------------------------
-// screen: {} the projects, { project, add: true } a new agent, { project, review: true } its creations to judge, { project, pane } an agent. Kept in the history: the phone's own Back works.
+// screen: {} the projects, { project, add: true } a new agent, { project, make: true } the workshop, { project, game: true } the game, { project, review: true } its creations to judge, { project, pane } an agent. Kept in the history: the phone's own Back works.
 let screen = history.state ?? {}, term = null, fit = null, update = () => {};
 const paneOf = ({ project, pane }) => S.projects.find((p) => p.id === project)?.panes.find((x) => x.id === pane);
 function go(next, replace = false) { history[replace ? 'replaceState' : 'pushState'](next, ''); screen = next; draw(); }
@@ -118,25 +173,28 @@ const back = () => button('', 'home', () => go({}, true), 'ghost', { title: 'Ret
 function draw() {
   if (term) { term.dispose(); term = null; if (link) ask('unwatch').catch(() => {}); }
   update = () => {};
-  const line = S.line && h('p.line', { role: 'status' }, LINES[S.line]);
+  const line = S.line && h('div.line', { role: 'status' }, LINES[S.line], ACTIONS[S.line] && h('div.row', {}, button('Coller le code', 'link', pasteCode)));
   if (!S.pc) return fill($app, h('header.top', {}, h('div', {}, h('span.brand', {}, 'BWO Vibe', h('i', {}, '.')))), line);
   if (screen.pane && paneOf(screen)) return agent(line, paneOf(screen));
   const project = screen.add && S.projects.find((p) => p.id === screen.project);
   if (project) return newAgent(line, project);
+  const seen = (screen.game || screen.make) && S.projects.find((p) => p.id === screen.project);
+  if (seen) return screen.game ? game(line, seen) : workshop(line, seen);
   const judged = screen.review && S.projects.find((p) => p.id === screen.project);
   if (judged) return reviews(line, judged);
   home(line);
 }
 
 function home(line) {
-  const list = h('div.scroll');
+  const list = h('div.scroll'), bell = S.push && notices();
   fill($app, h('header.top', {}, h('div', {}, h('span.brand', {}, 'BWO Vibe', h('i', {}, '.')), h('small', {}, S.pc)), S.models && button('Projet', 'plus', newProject, '', { 'aria-label': 'Nouveau projet' })), line, list);
   (update = () => fill(list, S.projects.map((p) => h('section', {},
     h('div.game-head', {}, cube(p.id, 32), h('h2', {}, p.name), button('Agent', 'plus', () => go({ project: p.id, add: true }), '', { 'aria-label': `Ajouter un agent à ${p.name}` })),
+    S.jobs && h('div.game-more', {}, button('Atelier', 'atelier', () => go({ project: p.id, make: true })), button('Voir le jeu', 'jeu', () => go({ project: p.id, game: true }))),
     p.reviews?.length > 0 && h('button.agent.todo', { onclick: () => go({ project: p.id, review: true }) }, icon('assets', 20), h('span', {}, h('strong', {}, `${p.reviews.length} création${p.reviews.length > 1 ? 's' : ''} à valider`))),
     p.panes.map((x) => h('button.agent', { 'data-state': x.state, onclick: () => go({ project: p.id, pane: x.id }) }, h('i.dot'),
       h('span', {}, h('strong', {}, x.mission || x.name), h('small', {}, [x.mission && x.name, ((x.state === 'working' || x.limit) && x.activity) || STATES[x.state]].filter(Boolean).join(' · '))))))),
-    !S.projects.length && h('p.muted', {}, S.models ? 'Aucun projet. Crée ton premier jeu avec le bouton Projet.' : 'Aucun projet. Crée ton jeu sur le PC, il apparaîtra ici.')))();
+    !S.projects.length && h('p.muted', {}, S.models ? 'Aucun projet. Crée ton premier jeu avec le bouton Projet.' : 'Aucun projet. Crée ton jeu sur le PC, il apparaîtra ici.'), bell))();
 }
 
 async function newProject() {
@@ -189,9 +247,9 @@ function reviews(line, project) {
 const draft = { role: 'general', text: '' };
 const choice = (options, value, onchange, label) => h('label.choice', {}, label, h('select', { onchange: (e) => onchange(e.target.value) }, options.map(([k, v]) => h('option', { value: k, selected: k === value }, v))));
 /** The model and the account, once the role is known. Empty with an app older than 0.7. */
-function engine() {
+function engine(draft, role) {
   if (!S.models) return [];
-  const usual = S.model[S.roles[draft.role].visual ? 'visual' : 'code'], model = draft.model ?? usual;
+  const usual = S.model[S.roles[role].visual ? 'visual' : 'code'], model = draft.model ?? usual;
   return [choice([['role', `Selon le rôle : ${S.models[usual] ?? usual}`], ...Object.entries(S.models).filter(([k]) => k !== 'chatgpt' || S.chatgpt)], draft.model ?? 'role', (v) => { draft.model = v === 'role' ? undefined : v; update(); }, 'Modèle'),
     S.accounts.length > 0 && model !== 'chatgpt' && choice([['', 'Compte principal'], ...S.accounts.map((a) => [a.id, a.name])], draft.account ?? S.account, (v) => { draft.account = v; }, 'Compte Claude')];
 }
@@ -199,6 +257,59 @@ function enter(project, pane) {
   if (!paneOf({ project: project.id, pane: pane.id })) project.panes.push(pane);
   go({ project: project.id, pane: pane.id }, true);
 }
+
+// --- The workshop ----------------------------------------------------------------------------------
+const order = { kind: 'miniature', text: '', variants: '1', photos: [] }, PHOTOS = 4;
+/** A phone's photo weighs several MB: too much for the relay, and for nothing. */
+async function lighter(file) {
+  const image = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(image.width, image.height)), c = document.createElement('canvas');
+  c.width = Math.round(image.width * k); c.height = Math.round(image.height * k);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(image, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+function workshop(line, project) {
+  const send = h('button.btn.primary.big', { type: 'submit' }, 'Créer'), choices = h('div.choices'), shots = h('div.shots');
+  const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-label': 'Ajouter des photos', onchange: async () => {
+    for (const f of [...pick.files].slice(0, PHOTOS - order.photos.length)) try { order.photos.push(await lighter(f)); } catch { toast(`Photo illisible : ${f.name}`, true); }
+    pick.value = ''; update();
+  } });
+  const add = h('label.btn.file', {}, icon('camera'), h('span', {}, 'Ajouter une photo comme modèle'), pick);
+  fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, 'Atelier'), h('small', {}, project.name))), line,
+    h('form.scroll', { onsubmit: async (e) => {
+      e.preventDefault();
+      if (!order.text.trim()) return toast('Décris ce que tu veux.', true);
+      send.disabled = true;
+      try {
+        const refs = [];
+        for (const p of order.photos) refs.push(await call('photo', project.id, p.split(',')[1]));
+        const pane = await call('make', project.id, order.kind, order.text, { variants: +order.variants, model: order.model, account: order.account, refs });
+        order.text = ''; order.photos = [];
+        enter(project, pane);
+      } catch { send.disabled = false; }
+    } },
+    choice(Object.entries(S.jobs).map(([k, j]) => [k, j.label]), order.kind, (v) => { order.kind = v; update(); }, 'Que veux-tu créer ?'),
+    h('textarea', { rows: 4, placeholder: 'Décris ce que tu veux', 'aria-label': 'Description', oninput: (e) => { order.text = e.target.value; } }, order.text),
+    shots, add, choices, send));
+  (update = () => {
+    fill(shots, order.photos.map((src, i) => h('button', { type: 'button', 'aria-label': `Retirer la photo ${i + 1}`, onclick: () => { order.photos.splice(i, 1); update(); } }, h('img', { src, alt: '' }))));
+    shots.hidden = !order.photos.length; add.hidden = order.photos.length >= PHOTOS;
+    fill(choices, choice(['1', '2', '3', '4', '6'].map((n) => [n, n === '1' ? '1 version' : `${n} variantes`]), order.variants, (v) => { order.variants = v; }, 'Variantes'), ...engine(order, S.jobs[order.kind].role));
+  })();
+}
+
+// --- The game, as Studio shows it --------------------------------------------------------------------
+function game(line, project) {
+  const box = h('div.shot'), again = button('Actualiser', 'redo', () => look(), 'primary big');
+  const look = async () => {
+    again.disabled = true;
+    if (!box.querySelector('img')) fill(box, h('small', {}, 'Chargement…'));
+    try { fill(box, h('img', { src: await ask('game', project.id), alt: `${project.name} dans Roblox Studio` })); } catch (e) { fill(box, h('small', {}, e.message)); }
+    again.disabled = false;
+  };
+  fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, 'Le jeu'), h('small', {}, project.name))), line, h('div.scroll', {}, box, again, h('p.muted', {}, 'C’est l’image de Roblox Studio sur ton PC. Sa fenêtre doit être ouverte et visible.')));
+  if (!S.line) look();
+}
+
 function newAgent(line, project) {
   const send = h('button.btn.primary.big', { type: 'submit' }, 'Lancer l’agent'), choices = h('div.choices');
   fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, 'Nouvel agent'), h('small', {}, project.name))), line,
@@ -213,7 +324,7 @@ function newAgent(line, project) {
     } },
       h('textarea', { rows: 4, value: draft.text, placeholder: 'Que doit-il faire ?', 'aria-label': 'Mission de l’agent', oninput: (e) => { draft.text = e.target.value; } }, draft.text), choices, send,
       h('section', {}, Object.entries(S.roles).map(([k, r]) => h('label.pick', {}, h('input', { type: 'radio', name: 'role', checked: draft.role === k, onchange: () => { draft.role = k; update(); } }), h('span', {}, r.label, h('small', {}, r.hint)))))));
-  (update = () => fill(choices, ...engine()))();
+  (update = () => fill(choices, ...engine(draft, draft.role)))();
 }
 
 const KEYS = [['1', '1'], ['2', '2'], ['3', '3'], ['↑', 'haut', 'Haut'], ['↓', 'bas', 'Bas'], ['Entrée', 'entree'], ['Échap', 'echap'], ['Tab', 'tab'], ['⇧ Tab', 'maj-tab', 'Majuscule Tab'], ['←', 'gauche', 'Gauche'], ['→', 'droite', 'Droite'], ['Ctrl C', 'ctrl-c']];
@@ -286,5 +397,9 @@ const seen = () => { document.body.style.setProperty('--seen', `${visualViewport
 visualViewport.addEventListener('resize', seen); seen();
 
 readCode();
+if (location.hash.startsWith('#voir=')) { // opened by a notice
+  try { screen = JSON.parse(decodeURIComponent(location.hash.slice(6))) ?? {}; } catch { /* the projects, then */ }
+  history.replaceState(screen, '', '/');
+}
 draw();
 connect();

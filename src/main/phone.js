@@ -1,7 +1,7 @@
 // The phone: the PC waits on the relay (relay/), a phone that knows the secret joins it, both talk through an encrypted link.
 import os from 'node:os';
 import { Link, roomOf } from '../phone/link.js';
-import { ROLES } from './roles.js';
+import { ROLES, KIND_JOBS } from './roles.js';
 import { MODELS } from '../ui/models.js';
 import { waiting } from './assets.js';
 
@@ -9,11 +9,11 @@ const KEYS = { echap: '\x1b', entree: '\r', tab: '\t', 'maj-tab': '\x1b[Z', 'ctr
 const PING = 45000;
 
 /** All a phone may ask for. `open` opens the project on the PC too; `api` is the app's own functions, of which only these are used. */
-export function phoneCommands({ version, projects, agents, open, api, picture }) {
+export function phoneCommands({ version, projects, agents, open, api, picture, gamePicture, savePhoto, push }) {
   const live = (paneId) => { const p = agents.panes.get(paneId); if (!p?.pty) throw new Error('Cet agent est arrêté.'); return p; };
   const review = (projectId, rel) => { const a = waiting(projects.get(projectId)).find((x) => x.path === rel); if (!a) throw new Error('Cette création n’attend plus de réponse.'); return a; };
   return {
-    init: () => ({ version, models: MODELS, model: { code: projects.state.settings.model, visual: projects.state.settings.visualModel }, account: projects.state.settings.account, accounts: projects.state.accounts.map(({ id, name }) => ({ id, name })), chatgpt: api.hasChatgpt(), pc: os.hostname(), roles: Object.fromEntries(Object.entries(ROLES).map(([k, { label, hint, visual }]) => [k, { label, hint, visual }])), projects: projects.list().filter((p) => !p.missing).map((p) => ({ id: p.id, name: p.name, panes: agents.list(p.id), reviews: waiting(p) })) }),
+    init: () => ({ version, push: push.key, jobs: Object.fromEntries(Object.entries(KIND_JOBS).map(([k, { label, role }]) => [k, { label, role }])), models: MODELS, model: { code: projects.state.settings.model, visual: projects.state.settings.visualModel }, account: projects.state.settings.account, accounts: projects.state.accounts.map(({ id, name }) => ({ id, name })), chatgpt: api.hasChatgpt(), pc: os.hostname(), roles: Object.fromEntries(Object.entries(ROLES).map(([k, { label, hint, visual }]) => [k, { label, hint, visual }])), projects: projects.list().filter((p) => !p.missing).map((p) => ({ id: p.id, name: p.name, panes: agents.list(p.id), reviews: waiting(p) })) }),
     create: (name) => api.createProject(clean(name).slice(0, 80)).id,
     start: (projectId, role, text, { model, account } = {}) => {
       if (!Object.hasOwn(ROLES, role)) throw new Error('Rôle inconnu');
@@ -30,6 +30,16 @@ export function phoneCommands({ version, projects, agents, open, api, picture })
       review(projectId, rel);
       open(projectId); // the answer may wake its agent up
       return api.verdict(projectId, [rel], !!accepted, clean(remark));
+    },
+    /** The game as Studio shows it. */
+    game: (projectId) => gamePicture(projects.get(projectId)),
+    photo: (projectId, data) => savePhoto(projects.get(projectId), data),
+    make: (projectId, kind, text, { variants, model, account, refs = [] } = {}) => {
+      if (!Object.hasOwn(KIND_JOBS, kind)) throw new Error('Outil inconnu');
+      if (model !== undefined && !Object.hasOwn(MODELS, model)) throw new Error('Modèle inconnu');
+      if (!refs.every((r) => /^\.bwo\/references\/photo-[\w-]+\.jpg$/.test(r))) throw new Error('Photo inconnue');
+      open(projectId);
+      return api.runJob(projectId, { kind, description: clean(text), variants, refs, model, account });
     },
     close: (projectId, paneId) => agents.close(projectId, paneId),
     key: (paneId, key) => { if (Object.hasOwn(KEYS, key)) agents.write(live(paneId).id, KEYS[key]); },
@@ -53,10 +63,19 @@ export function phoneCommands({ version, projects, agents, open, api, picture })
 /** Plain text only: a control character would act as a key. */
 const clean = (text) => String(text ?? '').replaceAll('\r\n', '\n').replace(/[^\P{Cc}\n\t]/gu, '').replaceAll('\t', '  ').trim().slice(0, 8000);
 
+/** What a change of state is worth telling a phone; null for the rest. reviewing: the agent has just asked for an opinion, already told. */
+export function noticeOf(before, pane, reviewing) {
+  if (!before || before === pane.state || pane.type !== 'claude' || pane.limit) return null;
+  const say = (title) => ({ title, body: pane.activity || pane.mission || '' });
+  if (pane.state === 'waiting') return say(`${pane.name} a besoin de toi`);
+  if (pane.state === 'error') return say(`${pane.name} s’est arrêté`);
+  return pane.state === 'done' && !reviewing ? { title: `${pane.name} a terminé`, body: pane.mission ?? '' } : null;
+}
+
 export class Phones {
-  /** @param relay https address ; @param onState ({ state, count }) -> void ; @param onJoin () -> void, when a phone has proved it knows the secret */
-  constructor({ relay, commands, agents, onState, onJoin }) {
-    Object.assign(this, { relay, commands, agents, onState, onJoin, state: 'arret', sessions: new Map(), tries: 0 });
+  /** @param relay https address ; @param onState ({ state, count }) -> void ; @param onJoin () -> void, when a phone has proved it knows the secret ; @param here () -> true while the user is at the PC */
+  constructor({ relay, commands, agents, onState, onJoin, push, here }) {
+    Object.assign(this, { relay, commands, agents, onState, onJoin, push, here, told: new Map(), state: 'arret', sessions: new Map(), tries: 0 });
   }
   status() { return { state: this.state, count: [...this.sessions.values()].filter((s) => s.known).length }; }
   #say(state = this.state) { this.state = state; this.onState(this.status()); }
@@ -129,10 +148,35 @@ export class Phones {
   async #answer(s, { id, call, args = [] }) {
     if (!s.known) { s.known = true; this.#say(); this.onJoin(); }
     try {
-      const fn = { watch: (...a) => this.#watch(s, ...a), unwatch: () => this.#unwatch(s) }[call] ?? (Object.hasOwn(this.commands, call) && this.commands[call]);
+      const fn = { watch: (...a) => this.#watch(s, ...a), unwatch: () => this.#unwatch(s), subscribe: (...a) => this.#subscribe(s, ...a), unsubscribe: () => this.#unsubscribe(s) }[call] ?? (Object.hasOwn(this.commands, call) && this.commands[call]);
       if (!fn) throw new Error('Cette version de BWO Vibe ne sait pas faire ça : mets-la à jour sur ton PC.');
       s.link.send({ id, value: await fn(...args) });
     } catch (e) { s.link.send({ id, error: e.message }); }
+  }
+
+  #subscribe(s, subscription) {
+    const added = this.push.add(subscription);
+    if (s.endpoint !== subscription.endpoint) this.#unsubscribe(s); // one per phone
+    s.endpoint = subscription.endpoint;
+    if (added) this.push.send({ title: 'Notifications activées', body: 'Tu sauras quand un agent a besoin de toi.', tag: 'essai' }, (e) => e === s.endpoint);
+  }
+  #unsubscribe(s) { if (s.endpoint) this.push.remove(s.endpoint); s.endpoint = undefined; }
+  /** Tells the phones that are not looking at the page. */
+  notify(notice) {
+    if (!this.secret || this.here()) return;
+    const looking = new Set([...this.sessions.values()].map((s) => s.endpoint));
+    this.push.send(notice, (endpoint) => !looking.has(endpoint));
+  }
+  #tell(pane) {
+    const before = this.told.get(pane.id);
+    this.told.set(pane.id, pane.state);
+    if (!noticeOf(before, pane)) return;
+    // Often settled at once, at the PC or by the agent itself.
+    setTimeout(() => {
+      if (this.told.get(pane.id) !== pane.state) return;
+      const notice = noticeOf(before, pane, this.commands.reviews(pane.projectId).some((a) => a.agentId === pane.id));
+      if (notice) this.notify({ ...notice, tag: pane.id, screen: { project: pane.projectId, pane: pane.id } });
+    }, 3000);
   }
 
   /** Shows a terminal on the phone, at the phone's size. */
@@ -174,6 +218,8 @@ export class Phones {
 
   /** Every event of the app goes through here. */
   forward(type, payload) {
+    if (type === 'pane') this.#tell(payload);
+    if (type === 'paneGone') this.told.delete(payload.paneId);
     if (type === 'pane' || type === 'paneGone') for (const s of this.sessions.values()) if (s.known) s.link.send({ event: type, payload });
     if (type === 'files') { // any file of the project: worth a message only when the creations to judge changed
       const known = [...this.sessions.values()].filter((s) => s.known);

@@ -17,12 +17,17 @@ export async function linkedStudio(project) {
   return s;
 }
 
-export async function captureStudio(project, out, camera = {}) {
-  if (!/\.(png|jpe?g)$/i.test(out)) throw new Error('Le fichier de sortie doit être une image .png');
+export async function shootStudio(project, camera = {}) {
   const target = await linkedStudio(project);
   const playing = target.mode === 'Play';
   const { image, text } = await studio.call('screen_capture', { studio_id: target.id, capture_id: `ScreenCapture_${Date.now() % 1e6}`, datamodel_type: playing ? 'Client' : 'Edit', ...camera }, 60000);
   if (!image) throw new Error(text || 'Studio n’a pas renvoyé d’image. Sa fenêtre doit être visible.');
+  return image;
+}
+
+export async function captureStudio(project, out, camera) {
+  if (!/\.(png|jpe?g)$/i.test(out)) throw new Error('Le fichier de sortie doit être une image .png');
+  const image = await shootStudio(project, camera);
   const abs = inside(project.dir, out.replace(/\.[^.]+$/, image.mimeType === 'image/jpeg' ? '.jpg' : '.png'));
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   fs.writeFileSync(abs, Buffer.from(image.data, 'base64'));

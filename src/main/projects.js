@@ -17,7 +17,7 @@ export class Projects {
     this.state.presets ??= [];
     this.state.accounts ??= []; // Claude accounts besides the main one: { id, name }
     this.state.forgotten ??= {}; // folder -> id, so that a project added again finds its history
-    this.state.settings = { projectsDir: path.join(documents, 'BWO Vibe'), model: 'opus', visualModel: 'chatgpt', account: '', mode: '', fontSize: 13, theme: 'auto', ...this.state.settings };
+    this.state.settings = { projectsDir: path.join(documents, 'BWO Vibe'), model: 'opus', visualModel: 'chatgpt', account: '', mode: '', fontSize: 13, theme: 'auto', autoRelay: false, ...this.state.settings };
     // Until 0.5.0 the light theme was saved for everyone, chosen or not: it gives way once to the computer's.
     if (!this.state.themeAuto && this.state.settings.theme === 'clair') this.state.settings.theme = 'auto';
     this.state.themeAuto = true;

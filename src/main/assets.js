@@ -120,7 +120,7 @@ export const entryOf = (project, rel) => load(project)[rel];
 /** The creations waiting for the user's answer. Reads the records only: cheap enough to ask often. */
 export function waiting(project) {
   return Object.entries(load(project)).filter(([rel, e]) => e.status === 'review' && fs.existsSync(path.join(project.dir, rel)))
-    .map(([rel, { kind, name, agent, question, requestId, current }]) => ({ path: rel, kind, name: name || path.basename(rel), agent, question, requestId, current }));
+    .map(([rel, { kind, name, agent, agentId, question, requestId, current }]) => ({ path: rel, kind, name: name || path.basename(rel), agent, agentId, question, requestId, current }));
 }
 /** The answers meant for an agent go to the one that took its task over. */
 export function reassign(project, from, to) {

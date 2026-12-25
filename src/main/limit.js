@@ -32,6 +32,12 @@ export function backAt(until, now = new Date()) {
   return `Limite Claude atteinte, de retour ${at.toDateString() === now.toDateString() ? '' : `${at.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })} `}à ${hour}`;
 }
 
+/** The account that can go on: signed in, not at its own limit, and not the same Claude account under another name. limits: account id -> end of its limit (ms) */
+export function nextAccount(list, current, limits, now = Date.now()) {
+  const me = list.find((a) => a.id === current);
+  return list.find((a) => a.id !== current && a.connected && !(limits.get(a.id) > now) && !(a.email && a.email === me?.email && a.org === me.org));
+}
+
 /** Kept short: Windows refuses command lines over 32,767 characters, quotes counting double. The request that hands an agent's task over: what was said, without the tools' output. */
 export function takeOver(transcript, waiting = [], max = 9000) {
   const said = [];

@@ -5,7 +5,7 @@ L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des
 - **Agents** : une équipe de Claude Code et de ChatGPT (Codex), chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, graphiste, interfaces, miniatures, testeur). Claude fait le code, la 3D et les effets ; ChatGPT fait les images, les interfaces et la charte graphique. Tout se change dans les réglages, où tu peux aussi brancher plusieurs comptes Claude : chaque agent travaille sur le sien.
 - **Atelier et assets** : commande une charte graphique, une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, valide-le ou demande de le refaire.
 - **Mon jeu** : relie Roblox Studio, envoie le code avec Rojo, lance un test, lis la console.
-- **Téléphone** : scanne un code dans les réglages, puis lance des agents, réponds-leur et valide leurs créations d’où tu veux. Le PC reste allumé, avec l’app ouverte.
+- **Téléphone** : scanne un code dans les réglages, puis lance des agents, commande des créations, valide-les et vois ton jeu d’où tu veux. Il te prévient quand un agent a besoin de toi. Le PC reste allumé, avec l’app ouverte.
 - **Carte, notes, historique** : la structure du jeu, tes documents, et un retour en arrière possible.
 
 **[Télécharger](https://github.com/BuildWithOrigin/bwo-vibe/releases/latest/download/BWO-Vibe-Setup.exe)** · [Documentation](https://vibe.buildwithorigin.fr/docs/installation)

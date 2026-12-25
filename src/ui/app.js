@@ -5,6 +5,7 @@ import { mountGame, mountMap, mountNotes, mountHistory } from './game.js';
 import { thumbnail } from './viewer.js';
 import { MODELS } from './models.js';
 import { NEWS } from './news.js';
+import { mountGuide } from './guide.js';
 
 export const S = { projects: [], presets: [], accounts: [], settings: {}, tools: {}, roles: {}, jobs: {}, open: [], current: null, section: 'agents', panel: null, holders: {}, reviews: {}, update: { state: 'aucune' } };
 const SECTIONS = { agents: ['Agents', 'agents'], atelier: ['Atelier', 'atelier'], assets: ['Assets', 'assets'], jeu: ['Mon jeu', 'jeu'], carte: ['Carte', 'carte'] };
@@ -143,7 +144,14 @@ async function countReviews(id) {
 }
 
 // --- Home ---------------------------------------------------------------------------------------
+let guided = false; // the guide was skipped or is over
 function home() {
+  if (!S.projects.length && !guided) return mountGuide(main, { brand, addProject, skip: () => { guided = true; draw(); }, start: async (name, text) => {
+    const p = await call('createProject', name);
+    S.projects = await call('projects');
+    await openProject(p.id);
+    if (text) agentsUI.add(p.id, { role: 'general', prompt: text });
+  } });
   const models = [S.settings.model, S.settings.visualModel]; // each maker's tool is asked for only when it is needed
   const missing = [
     !S.tools.claude && models.some((m) => m !== 'chatgpt') && ['Claude Code', 'Pour les agents Claude : code et 3D.', 'claude'], !S.tools.codex && models.includes('chatgpt') && ['Codex', 'Pour les agents ChatGPT : images, interfaces et charte graphique.', 'codex'], !S.tools.studio && ['Roblox Studio', 'Pour tester et publier tes jeux.', 'studio'],
@@ -153,7 +161,7 @@ function home() {
   fill(main, h('div.home', {},
     h('div.row.between', {}, brand('big'), h('div.row.links', {}, web('Documentation', 'doc'), h('button.link', { onclick: () => news(NEWS) }, 'Nouveautés'), web('buildwithorigin.fr', 'site'))),
     h('div.row.between', {}, h('h2', {}, 'Projets'), h('div.row', {}, button('Ouvrir un dossier', 'folder', addProject), button('Nouveau projet', 'plus', newProject, 'primary'))),
-    missing.length > 0 && h('section.notice', {}, h('h2', {}, 'Il manque des outils'), missing.map(([n, why, key]) => h('div.row.between', {}, h('div', {}, h('strong', {}, n), h('span.muted', {}, ` ${why}`)), button('Installer', 'link', () => call('link', key)))), button('Vérifier à nouveau', 'redo', async () => { S.tools = await call('detectTools'); draw(); })),
+    missing.length > 0 && h('section.notice', {}, h('h2', {}, 'Il manque des outils'), missing.map(([n, why, key]) => h('div.row.between', {}, h('div', {}, h('strong', {}, n), h('span.muted', {}, ` ${why}`)), button('Installer', 'upload', async (e) => { const b = e.currentTarget; b.disabled = true; try { S.tools = await call('installTool', key); draw(); } finally { b.disabled = false; } }))), button('Vérifier à nouveau', 'redo', async () => { S.tools = await call('detectTools'); draw(); })),
     S.tools.rojo && !S.tools.rojoPlugin && h('section.notice', {}, h('div.row.between', {}, h('div', {}, h('strong', {}, 'Plugin Rojo absent de Studio'), h('span.muted', {}, ' Il reçoit le code dans Studio.')), button('Installer le plugin', 'plus', async () => { S.tools = await call('installRojoPlugin'); toast('Plugin installé. Redémarre Roblox Studio.'); draw(); }))),
     S.projects.length ? h('div.projects', {}, S.projects.map((p) => h('div.project', { class: p.missing ? 'missing' : '' },
       h('button.project-main', { onclick: () => (p.missing ? toast('Ce dossier a été déplacé ou supprimé.', true) : go(p.id, 'agents')) }, cube(p.id, 52), h('div', {}, h('strong', {}, p.name), h('small', { title: p.dir }, p.missing ? 'Dossier introuvable' : p.dir))),
@@ -190,10 +198,11 @@ function resetChoices() { agentsUI.resetChoices(); for (const m of Object.values
 let reloadAccounts; // of the settings dialog opened last
 /** The Claude accounts in the settings. Adding and removing one is immediate; s.account waits for « Enregistrer ». */
 function accounts(s) {
-  const rows = h('div.accounts', {}, h('small', {}, 'Vérification des comptes…')), pick = h('label');
+  const rows = h('div.accounts', {}, h('small', {}, 'Vérification des comptes…')), pick = h('label'), relay = h('label');
   const load = async () => {
     const list = await call('accounts');
     fill(pick, S.accounts.length > 0 && 'Compte des nouveaux agents Claude', accountSelect(s.account, (v) => { s.account = v; }));
+    fill(relay, S.accounts.length > 0 && ['Quand un compte atteint sa limite', select({ non: 'Me prévenir', oui: 'Passer la suite à un autre compte' }, s.autoRelay ? 'oui' : 'non', (v) => { s.autoRelay = v === 'oui'; })]);
     fill(rows, ...list.map((a) => {
       const twin = a.email && a.id && list.find((b) => b !== a && b.email === a.email && b.org === a.org);
       return h('div.row.between', {}, h('div', {}, h('strong', {}, a.name), twin ? h('small.bad', {}, `Même compte que « ${twin.name} » (${a.email}) : reconnecte-toi avec l’autre`)
@@ -225,7 +234,7 @@ function accounts(s) {
   };
   reloadAccounts = load;
   load();
-  return h('div', {}, h('h3', {}, 'Comptes Claude'), rows, pick);
+  return h('div', {}, h('h3', {}, 'Comptes Claude'), rows, pick, relay);
 }
 
 let reloadPhone; // of the settings dialog opened last
