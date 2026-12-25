@@ -13,7 +13,7 @@ import { inside, slash } from './store.js';
 import { readMap } from './map.js';
 import * as assets from './assets.js';
 import * as st from './studio.js';
-import { update, watchUpdates, checkUpdate, installUpdate } from './updates.js';
+import { update, watchUpdates, checkUpdate, assertInstaller, installUpdate } from './updates.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'bwo', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 app.setAppUserModelId('fr.bwo.vibe');
@@ -88,7 +88,9 @@ const api = {
   },
   checkUpdate,
   installUpdate: () => {
-    if (update.state !== 'prete' || !mayLeave('Mettre à jour')) return;
+    if (update.state !== 'prete') return;
+    assertInstaller();
+    if (!mayLeave('Mettre à jour')) return;
     leaving = true;
     installUpdate();
   },
@@ -130,24 +132,30 @@ const api = {
 
   assets: (id) => assets.listAssets(projects.get(id)),
   seenAsset: (id, rel) => { if (assets.entryOf(projects.get(id), rel)?.fresh) assets.patch(projects.get(id), assets.normalize(projects.get(id), rel), { fresh: false }); },
+  /** Returns how many variants still need an answer before the agent gets one. */
   verdict: (id, rels, accepted, remark = '') => {
     const project = projects.get(id);
     const requests = new Set();
+    let pending = 0;
+    const reply = (agentId, text) => { if (agents.deliver(id, agentId, text) === 'absent') emit('toast', { text: 'Réponse gardée, mais l’agent qui a fait cet asset a été fermé.' }); };
     for (const p of rels) {
       const rel = assets.normalize(project, p);
       assets.register(project, rel, { status: accepted ? 'validated' : 'refused', remark, fresh: false });
-      const { requestId } = assets.entryOf(project, rel);
+      const { requestId, agentId } = assets.entryOf(project, rel);
       if (requestId) requests.add(requestId);
+      else if (agentId && !accepted) reply(agentId, `L'utilisateur a regardé ton travail :\n- ${rel} : À REFAIRE${remark ? ` — ${remark}` : ''}`);
     }
     const all = assets.listAssets(project);
     for (const requestId of requests) {
       const group = all.filter((a) => a.requestId === requestId);
-      if (group.some((a) => a.status === 'review')) continue;
+      const waiting = group.filter((a) => a.status === 'review').length;
+      pending += waiting;
+      if (waiting) continue;
       const lines = group.map((a) => `- ${a.path} : ${a.status === 'validated' ? 'ACCEPTÉ' : 'À REFAIRE'}${a.remark ? ` — ${a.remark}` : ''}`);
-      const sent = agents.deliver(id, group[0].agentId, `Réponse de l'utilisateur à ta demande d'avis :\n${lines.join('\n')}`);
-      if (sent === 'absent') emit('toast', { text: 'Réponse gardée. L’agent qui avait posé la question a été fermé.' });
+      reply(group[0].agentId, `Réponse de l'utilisateur à ta demande d'avis :\n${lines.join('\n')}`);
     }
     changed(id);
+    return pending;
   },
   publishAsset: async (id, rel) => { const r = await publishImage(projects.get(id), rel); changed(id); return r; },
   restoreRevision: (id, rel, rev) => { assets.restoreRevision(projects.get(id), assets.normalize(projects.get(id), rel), rev); changed(id); },

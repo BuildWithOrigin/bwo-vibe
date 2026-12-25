@@ -96,14 +96,14 @@ export function mountAssets(body, p) {
     detail = { key, destroy: pv.destroy };
     const group = a.requestId ? list.filter((x) => x.requestId === a.requestId) : [a];
     const remark = h('textarea', { rows: 3, placeholder: 'Ce qu’il faut changer (facultatif)', 'aria-label': 'Remarque', oninput: (e) => { remarks[a.path] = e.target.value; } }, remarks[a.path] ?? '');
-    const answer = async (all, yes) => { await call('verdict', p.id, (all ? group.filter((x) => x.status === 'review') : [a]).map((x) => x.path), yes, remark.value.trim()); remark.value = ''; delete remarks[a.path]; toast(yes ? 'Validé' : 'Renvoyé à l’agent'); };
+    const answer = async (all, yes) => { const left = await call('verdict', p.id, (all ? group.filter((x) => x.status === 'review') : [a]).map((x) => x.path), yes, remark.value.trim()); remark.value = ''; delete remarks[a.path]; toast(left ? `Noté. L’agent aura ta réponse quand tu auras jugé les ${left} autre(s) variante(s).` : yes ? 'Validé' : 'Renvoyé à l’agent'); };
     const pending = group.filter((x) => x.status === 'review').length;
     const image = /\.(png|jpe?g)$/i.test(a.path);
     fill(body, h('div.asset', {}, h('div.asset-view', {}, h('div.row', {}, button('Assets', 'x', () => openAsset(null), 'ghost'), h('h2', {}, a.name || a.path)), pv.el),
       h('aside', {},
         a.status === 'review' ? h('section.request', {}, h('small', {}, `${a.agent ?? 'Un agent'} attend ton avis`), h('p', {}, a.question || 'Est-ce que ça te va ?'), remark,
           h('div.row', {}, button('Accepter', 'check', () => answer(false, true), 'primary'), button('À refaire', 'redo', () => answer(false, false))),
-          pending > 1 && h('div', {}, h('div.thumbs', {}, group.map((g) => h('button', { class: g.path === a.path ? 'on' : '', title: `${g.name} — ${STATUS[g.status]}`, onclick: () => openAsset(g) }, picture(p.id, g)))), button(`Tout accepter (${pending})`, 'check', () => answer(true, true)))) :
+          pending > 1 && h('div', {}, h('div.thumbs', { class: `k-${a.kind}` }, group.map((g) => h('button', { class: g.path === a.path ? 'on' : '', title: `${g.name} — ${STATUS[g.status]}`, onclick: () => openAsset(g) }, picture(p.id, g)))), button(`Tout accepter (${pending})`, 'check', () => answer(true, true)))) :
           h('section', {}, h('p', {}, h('b.tag.inline', { class: a.status }, STATUS[a.status])), a.remark && h('p.muted', {}, `Ta remarque : ${a.remark}`),
             a.status !== 'validated' && button('Valider', 'check', () => call('verdict', p.id, [a.path], true), 'primary'),
             a.agentId && a.status !== 'refused' && h('details', {}, h('summary', {}, 'Demander une modification'), remark, button('Envoyer à l’agent', 'redo', async () => { if (!remark.value.trim()) return toast('Écris ce qu’il faut changer.', true); await answer(false, false); }))),
@@ -117,7 +117,7 @@ export function mountAssets(body, p) {
         button('Exporter', 'link', async () => { if (await call('exportAsset', p.id, a.path)) toast('Fichier exporté'); }), button('Voir dans le dossier', 'folder', () => call('revealAsset', p.id, a.path)),
         button('Supprimer', 'trash', async () => { if (await confirmBox('Supprimer cet asset ?', `${a.path} part à la corbeille de Windows.${a.robloxId ? ' La copie sur Roblox reste en ligne.' : ''}`, 'Supprimer')) { await call('deleteAsset', p.id, a.path); openAsset(null); } }, 'danger')),
         h('section', {}, h('h3', {}, 'Provenance'), h('dl', {}, [['Par', a.agent ?? 'Trouvé dans le projet'], ['Quand', ago(a.createdAt ?? a.mtime)], ['Fichier', a.path], ['Note', a.note]].filter(([, v]) => v).map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])), a.prompt && h('details', {}, h('summary', {}, 'Demande d’origine'), h('p.muted', {}, a.prompt))),
-        a.revisions.length > 1 && h('section', {}, h('h3', {}, 'Révisions'), a.revisions.map((r) => h('div.row.between.rev', {}, h('div.row', {}, h('div.rev-pic', {}, picture(p.id, { ...a, path: r.file, mtime: r.at })), h('small', {}, ago(r.at))), r.id === a.current ? h('b.tag.inline.validated', {}, 'Actuelle') : button('Restaurer', 'historique', () => call('restoreRevision', p.id, a.path, r.id))))))));
+        a.revisions.length > 1 && h('section', {}, h('h3', {}, 'Révisions'), a.revisions.map((r) => h('div.row.between.rev', {}, h('div.row', {}, h('div.rev-pic', { class: `k-${a.kind}` }, picture(p.id, { ...a, path: r.file, mtime: r.at })), h('small', {}, ago(r.at))), r.id === a.current ? h('b.tag.inline.validated', {}, 'Actuelle') : button('Restaurer', 'historique', () => call('restoreRevision', p.id, a.path, r.id))))))));
   }
   load();
   return { update: (t) => { if (t === 'files') load(); }, destroy: () => { dead = true; detail?.destroy(); } };

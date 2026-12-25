@@ -43,9 +43,11 @@ export function handler(appRoot, projects) {
       if (url.host !== 'app' || rel.includes('\\') || !APP_ROOTS.some((r) => clean.startsWith(r))) return new Response('Interdit', { status: 403 });
       const file = path.join(appRoot, clean);
       if (!clean.endsWith('src/ui/index.html')) return send(file, request);
-      const importmap = fs.readFileSync(file, 'utf8').match(/<script type="importmap">([\s\S]*?)<\/script>/)[1].replaceAll('\r\n', '\n');
+      // The theme comes with the page: no light flash before a dark window.
+      const html = fs.readFileSync(file, 'utf8').replace('<html lang="fr"', `<html lang="fr" data-theme="${projects.state.settings.theme === 'sombre' ? 'sombre' : 'clair'}"`);
+      const importmap = html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1].replaceAll('\r\n', '\n');
       const hash = createHash('sha256').update(importmap).digest('base64');
-      return send(file, request, { 'content-security-policy': `default-src 'none'; script-src bwo://app 'sha256-${hash}'; style-src bwo://app 'unsafe-inline'; img-src bwo: blob: data:; media-src bwo:; connect-src bwo: blob: data:; frame-src bwo://projet; font-src bwo: data:` });
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': `default-src 'none'; script-src bwo://app 'sha256-${hash}'; style-src bwo://app 'unsafe-inline'; img-src bwo: blob: data:; media-src bwo:; connect-src bwo: blob: data:; frame-src bwo://projet; font-src bwo: data:` } });
     } catch { return new Response('Introuvable', { status: 404 }); }
   };
 }

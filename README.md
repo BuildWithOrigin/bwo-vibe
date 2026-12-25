@@ -9,7 +9,7 @@ L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des
 
 **[Télécharger](https://github.com/BuildWithOrigin/bwo-vibe/releases/latest/download/BWO-Vibe-Setup.exe)** · [Documentation](https://vibe.buildwithorigin.fr/docs/installation)
 
-Il faut Windows 10 ou 11 (64 bits) et [Claude Code](https://code.claude.com/docs/en/setup) avec un compte Claude. L'app se met ensuite à jour toute seule.
+Il faut Windows 10 ou 11 (64 bits) et [Claude Code](https://code.claude.com/docs/en/setup) avec un abonnement Claude payant ou un compte Console (le compte gratuit ne suffit pas). Les mises à jour suivantes se téléchargent toutes seules et s'installent en un clic.
 
 ## Développer
 

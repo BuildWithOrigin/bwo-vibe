@@ -17,7 +17,11 @@ export function mountGame(body, p) {
     const on = g.rojo.state === 'on', playing = g.linked?.mode === 'Play';
     const others = g.studios.filter((s) => s.key !== g.linked?.key);
     fill(root, 
-      h('section.box', {}, h('div.row.between', {}, h('h2', {}, h('i.dot', { class: g.linked ? 'ok' : '' }), 'Roblox Studio'), h('div.row', {}, button('Ouvrir dans Studio', 'jeu', act(async () => { toast(`Ouverture de ${await call('openPlace', p.id)}`); }), g.linked ? '' : 'primary'))),
+      h('section.box', {}, h('div.row.between', {}, h('h2', {}, h('i.dot', { class: g.linked ? 'ok' : '' }), 'Roblox Studio'), h('div.row', {}, button('Ouvrir dans Studio', 'jeu', act(async () => {
+          // Once published, the game lives on Roblox: the local file may be older.
+          if (g.place?.startsWith('place:') && !await confirmBox('Ouvrir la copie locale ?', 'Ce jeu est déjà publié. Ce bouton ouvre le fichier du dossier build, qui peut être plus ancien : ne le publie pas par-dessus ton jeu. Pour la version en ligne, ouvre-la depuis l’accueil de Roblox Studio.', 'Ouvrir la copie', false)) return;
+          toast(`Ouverture de ${await call('openPlace', p.id)}`);
+        }), g.linked ? '' : 'primary'))),
         g.linked ? h('p', {}, 'Relié à ', h('strong', {}, g.linked.name), playing ? ' · test en cours' : '', g.holder && ` · piloté par ${g.holder.name}`)
           : h('p.muted', {}, g.place ? 'La place reliée n’est pas ouverte dans Studio. Si tu viens de la publier, relie-la à nouveau ci-dessous.' : S.tools.studio ? 'Aucune place ouverte ne porte le nom de ce projet. Ouvre-la, ou choisis-la ci-dessous.' : 'Roblox Studio n’est pas installé.'),
         !g.linked && !g.studios.length && S.tools.studio && h('p.muted', {}, 'Studio est ouvert mais invisible ici ? Active « Enable Studio as MCP server » dans Assistant › … › Manage MCP Servers. ', h('button.link', { onclick: () => call('link', 'mcp') }, 'Voir l’aide de Roblox')),
@@ -59,14 +63,14 @@ export function mountMap(body, p) {
     let angle = -Math.PI / 2, reach = 0;
     for (const group of groups) {
       const [cat, items] = group, span = (weight(group) / total) * Math.PI * 2, mid = angle + span / 2, hue = cat === 'À trier' ? null : hueOf(cat);
-      const color = hue === null ? '#8f8072' : `hsl(${hue} 62% 66%)`, cx = Math.cos(mid) * 190, cy = Math.sin(mid) * 190;
-      links.append(svg('line', { x1: 0, y1: 0, x2: cx, y2: cy, stroke: color, 'stroke-opacity': 0.5, 'stroke-width': 2 }));
+      const color = hue === null ? 'var(--map-none)' : `hsl(${hue} 62% var(--map-l))`, cx = Math.cos(mid) * 190, cy = Math.sin(mid) * 190;
+      links.append(svg('line', { x1: 0, y1: 0, x2: cx, y2: cy, stroke: color, class: 'branch', 'stroke-width': 2 }));
       const perRing = Math.max(1, Math.floor((span * 330) / 96));
       items.forEach((s, i) => {
         const ring = Math.floor(i / perRing), inRing = Math.min(perRing, items.length - ring * perRing), r = 320 + ring * 92;
         const a = angle + (span * ((i % perRing) + 0.5)) / inRing, x = Math.cos(a) * r, y = Math.sin(a) * r;
         reach = Math.max(reach, r); at.set(s.file, [x, y]);
-        links.append(svg('line', { x1: cx, y1: cy, x2: x, y2: y, stroke: color, 'stroke-opacity': 0.22 }));
+        links.append(svg('line', { x1: cx, y1: cy, x2: x, y2: y, stroke: color, class: 'twig' }));
         const g = svg('g', { class: 'node', transform: `translate(${x} ${y})`, tabindex: 0, role: 'button', 'aria-label': s.name }, svg('circle', { r: 9 + Math.min(16, Math.sqrt(s.lines) / 2), fill: 'var(--box)', stroke: color, 'stroke-width': 2 }), svg('text', { y: 38, 'text-anchor': 'middle' }, s.name.length > 18 ? `${s.name.slice(0, 17)}…` : s.name));
         const show = () => { info.hidden = false; fill(info, h('strong', {}, s.name), h('small', {}, s.category), h('p.muted', {}, `${s.path} · ${s.lines} lignes`), s.uses.length > 0 && h('p', {}, `Utilise : ${s.uses.join(', ')}`), button('Voir le fichier', 'folder', () => call('revealAsset', p.id, s.path))); };
         g.addEventListener('click', show); g.addEventListener('keydown', (e) => { if (e.key === 'Enter') show(); });
