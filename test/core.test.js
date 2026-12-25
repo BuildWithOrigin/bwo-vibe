@@ -12,6 +12,7 @@ import { studioFor } from '../src/main/studio.js';
 import { History } from '../src/main/history.js';
 import { detectTools, run } from '../src/main/tools.js';
 import { ROLES, KIND_JOBS, briefing } from '../src/main/roles.js';
+import { agentEnv, createAccountDir } from '../src/main/accounts.js';
 import { startServer, serverInfo } from '../src/main/server.js';
 import { Simulation, sample } from '../src/ui/vfxsim.js';
 
@@ -30,6 +31,39 @@ test('asset kinds follow folders and extensions', () => {
   const cases = { 'art/miniatures/a.png': 'miniature', 'art/icones/a.png': 'icone', 'art/silicone.png': 'icone', 'art/x.png': 'image', 'art/modeles/a.glb': 'modele', 'art/animations/a.glb': 'animation', 'src/shared/vfx/Boom.json': 'vfx', 'x/boom.vfx.json': 'vfx', 'art/interfaces/shop.html': 'interface', 'docs/a.html': null, 'default.project.json': null, 'a.wav': 'son' };
   delete cases['art/silicone.png'];
   for (const [p, k] of Object.entries(cases)) assert.equal(kindOf(p), k, p);
+});
+
+test('programs are found in folders with accents', async () => {
+  const dir = path.join(tmp(), 'Hélène & co'), before = process.env.PATH;
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'claude.exe'), '');
+  process.env.PATH = `${dir};${before}`;
+  try { assert.equal((await detectTools()).claude, path.join(dir, 'claude.exe')); } finally { process.env.PATH = before; await detectTools(); }
+});
+
+test('each Claude account has its own folder, and nothing overrides its sign-in', () => {
+  const from = { PATH: 'x', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'https://autre', CLAUDE_CODE_OAUTH_TOKEN: 't', Claude_Config_Dir: 'main', CLAUDE_CODE_NO_FLICKER: '1' };
+  assert.deepEqual(agentEnv(undefined, from), from); // the main account keeps the user's own set-up
+  assert.deepEqual(agentEnv('d', from), { PATH: 'x', CLAUDE_CODE_NO_FLICKER: '1', CLAUDE_CONFIG_DIR: 'd' });
+
+  const root = tmp(), main = path.join(root, 'main'), dir = path.join(root, 'comptes', 'a');
+  fs.mkdirSync(path.join(main, 'skills', 's'), { recursive: true });
+  fs.writeFileSync(path.join(main, 'skills', 's', 'SKILL.md'), 'x');
+  fs.writeFileSync(path.join(main, '.credentials.json'), 'secret');
+  fs.writeFileSync(path.join(main, 'settings.json'), JSON.stringify({ apiKeyHelper: 'h', permissions: { defaultMode: 'plan' }, env: { ANTHROPIC_API_KEY: 'k', A: '1' } }));
+  createAccountDir(dir, main);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['.claude.json', 'settings.json', 'skills']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { permissions: { defaultMode: 'plan' }, env: { A: '1' } });
+  createAccountDir(path.join(root, 'comptes', 'b'), path.join(root, 'absent'));
+  fs.writeFileSync(path.join(main, 'settings.json'), '{ // mal écrit');
+  createAccountDir(path.join(root, 'comptes', 'c'), main);
+  assert.equal(fs.readFileSync(path.join(main, 'settings.json'), 'utf8'), '{ // mal écrit'); // the user's own file stays
+
+  const projects = new Projects(root, root, root);
+  assert.equal(projects.accountDir(''), undefined);
+  assert.throws(() => projects.accountDir('../..'), /n’existe plus/);
+  projects.state.accounts.push({ id: 'a', name: 'Pro' });
+  assert.equal(projects.accountDir('a'), dir);
 });
 
 test('ChatGPT gets the visual work, Claude keeps the code and the 3D', () => {

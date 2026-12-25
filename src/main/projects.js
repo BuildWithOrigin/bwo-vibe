@@ -14,8 +14,15 @@ export class Projects {
     this.state = readJson(this.file, {});
     this.state.projects ??= [];
     this.state.presets ??= [];
+    this.state.accounts ??= []; // Claude accounts besides the main one: { id, name }
     this.state.forgotten ??= {}; // folder -> id, so that a project added again finds its history
-    this.state.settings = { projectsDir: path.join(documents, 'BWO Vibe'), model: 'opus', visualModel: 'chatgpt', mode: '', fontSize: 13, theme: 'clair', ...this.state.settings };
+    this.state.settings = { projectsDir: path.join(documents, 'BWO Vibe'), model: 'opus', visualModel: 'chatgpt', account: '', mode: '', fontSize: 13, theme: 'clair', ...this.state.settings };
+  }
+  /** Folder of a Claude account; undefined for the main one, which keeps Claude Code's own. */
+  accountDir(id) {
+    if (!id) return;
+    if (!this.state.accounts.some((a) => a.id === id)) throw new Error('Ce compte Claude n’existe plus.');
+    return path.join(path.dirname(this.file), 'comptes', id);
   }
   save() { writeJson(this.file, this.state); }
   get(id) {

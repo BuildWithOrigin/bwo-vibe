@@ -3,7 +3,7 @@ import * as agentsUI from './agents.js';
 import { mountAssets, mountAtelier, mountLibrary } from './assets.js';
 import { mountGame, mountMap, mountNotes, mountHistory } from './game.js';
 
-export const S = { projects: [], presets: [], settings: {}, tools: {}, roles: {}, jobs: {}, open: [], current: null, section: 'agents', panel: null, holders: {}, reviews: {}, update: { state: 'aucune' } };
+export const S = { projects: [], presets: [], accounts: [], settings: {}, tools: {}, roles: {}, jobs: {}, open: [], current: null, section: 'agents', panel: null, holders: {}, reviews: {}, update: { state: 'aucune' } };
 const SECTIONS = { agents: ['Agents', 'agents'], atelier: ['Atelier', 'atelier'], assets: ['Assets', 'assets'], jeu: ['Mon jeu', 'jeu'], carte: ['Carte', 'carte'] };
 const PANELS = { biblio: ['Bibliothèque', 'biblio', mountLibrary], notes: ['Notes', 'notes', mountNotes], historique: ['Historique', 'historique', mountHistory] };
 const MOUNT = { agents: agentsUI.mount, atelier: mountAtelier, assets: mountAssets, jeu: mountGame, carte: mountMap };
@@ -12,6 +12,8 @@ export const MODES = { '': 'Mes réglages habituels', manual: 'Demander à chaqu
 export const MODELS = { opus: 'Opus (toujours le dernier)', fable: 'Fable', sonnet: 'Sonnet', haiku: 'Haiku', '': 'Réglage de Claude Code', chatgpt: 'ChatGPT' };
 export const BY_ROLE = 'role'; // in a list of models: each role keeps the one set for it
 export const modelOf = (role) => (S.roles[role]?.visual ? S.settings.visualModel : S.settings.model);
+/** A list of the Claude accounts, once there are several. */
+export const accountSelect = (value, onchange, props = {}) => { const el = select({ '': 'Compte principal', ...Object.fromEntries(S.accounts.map((a) => [a.id, a.name])) }, value ?? S.settings.account, onchange, props.label ?? 'Compte Claude'); el.hidden = !S.accounts.length || !!props.hidden; return el; };
 export const maker = (model) => (model === 'chatgpt' ? 'ChatGPT' : 'Claude');
 const THEMES = { clair: 'Clair', sombre: 'Sombre' };
 const applyTheme = () => { document.documentElement.dataset.theme = S.settings.theme; };
@@ -149,6 +151,50 @@ async function addProject() {
 }
 
 // --- Settings & palette -------------------------------------------------------------------------
+/** Choices made for one launch give way to new settings. */
+function resetChoices() { agentsUI.resetChoices(); for (const m of Object.values(S.atelier ?? {})) { m.models = {}; m.mode = m.account = undefined; } }
+
+let reloadAccounts; // of the settings dialog opened last
+/** The Claude accounts in the settings. Adding and removing one is immediate; s.account waits for « Enregistrer ». */
+function accounts(s) {
+  const rows = h('div.accounts', {}, h('small', {}, 'Vérification des comptes…')), pick = h('label');
+  const load = async () => {
+    const list = await call('accounts');
+    fill(pick, S.accounts.length > 0 && 'Compte des nouveaux agents Claude', accountSelect(s.account, (v) => { s.account = v; }));
+    fill(rows, ...list.map((a) => {
+      const twin = a.email && a.id && list.find((b) => b !== a && b.email === a.email && b.org === a.org);
+      return h('div.row.between', {}, h('div', {}, h('strong', {}, a.name), twin ? h('small.bad', {}, `Même compte que « ${twin.name} » (${a.email}) : reconnecte-toi avec l’autre`)
+        : h('small', {}, a.connected ? [a.email, a.plan].filter(Boolean).join(' · ') || 'Connecté' : a.connected === null ? 'État inconnu' : 'Pas encore connecté')),
+      h('div.row', {}, (!a.connected || twin) && button('Se connecter', 'link', () => connect(a.id)), a.id && button('', 'trash', () => remove(a), 'ghost tiny', { title: `Supprimer ${a.name}` })));
+    }), button('Ajouter un compte', 'plus', async () => {
+      const name = await promptBox('Ajouter un compte Claude', 'Nom du compte', '', 'Continuer');
+      if (!name) return;
+      const added = await call('addAccount', name);
+      S.accounts = added.accounts; draw();
+      connect(added.id);
+    }));
+    return rows;
+  };
+  const connect = async (id) => {
+    fill(rows, h('small', {}, 'Une fenêtre s’ouvre avec la connexion de Claude, puis ton navigateur. Vérifie que c’est le bon compte Claude avant d’accepter : le navigateur garde souvent le premier.'));
+    try { await call('signIn', id); } finally {
+      const shown = await reloadAccounts(), bad = shown.querySelector('.bad');
+      if (bad && !shown.isConnected) toast(bad.textContent, true); // the dialog was closed meanwhile
+    }
+  };
+  const remove = async (a) => {
+    if (!await confirmBox(`Supprimer le compte ${a.name} ?`, `${a.agents ? `Ses ${a.agents} agent(s) sont fermés et leurs conversations ne reprendront plus. ` : ''}L’application se déconnecte de ce compte. Ton abonnement ne change pas.`, 'Supprimer')) return;
+    try {
+      Object.assign(S, await call('removeAccount', a.id));
+      if (s.account === a.id) s.account = '';
+      resetChoices(); draw();
+    } finally { load(); }
+  };
+  reloadAccounts = load;
+  load();
+  return h('div', {}, h('h3', {}, 'Comptes Claude'), rows, pick);
+}
+
 function settings() {
   return modal((close) => {
     const s = { ...S.settings };
@@ -158,6 +204,7 @@ function settings() {
       h('label', {}, 'Dossier des nouveaux projets', h('div.row', {}, dir, button('Changer', 'folder', async () => { const d = await call('pickFolder'); if (d) dir.textContent = s.projectsDir = d; }))),
       h('label', {}, 'Modèle pour le code, la 3D et les effets', select(MODELS, s.model, (v) => { s.model = v; })),
       h('label', {}, 'Modèle pour les images, les interfaces et la charte', select(MODELS, s.visualModel, (v) => { s.visualModel = v; })),
+      accounts(s),
       h('label', {}, 'Permissions des nouveaux agents', select(MODES, s.mode, (v) => { s.mode = v; })),
       h('label', {}, 'Thème', select(THEMES, s.theme, (v) => { s.theme = v; }, 'Thème')),
       h('label', {}, 'Taille du texte des terminaux', h('input', { type: 'number', min: '9', max: '24', value: String(s.fontSize), oninput: (e) => { s.fontSize = +e.target.value; } })),
@@ -166,7 +213,7 @@ function settings() {
         const u = await call('checkUpdate');
         toast({ aucune: 'Tu as déjà la dernière version.', telechargement: `La version ${u.version} se télécharge.`, prete: `La version ${u.version} est prête : clique sur « Mettre à jour » en haut.` }[u.state]);
       })),
-      h('div.row.end', {}, h('div.row', {}, button('Annuler', null, () => close()), button('Enregistrer', null, async () => { S.settings = await call('saveSettings', s); applyTheme(); agentsUI.applyFont(); agentsUI.resetChoices(); for (const m of Object.values(S.atelier ?? {})) { m.models = {}; m.mode = undefined; } close(); draw(); }, 'primary')))];
+      h('div.row.end', {}, h('div.row', {}, button('Annuler', null, () => close()), button('Enregistrer', null, async () => { S.settings = await call('saveSettings', s); applyTheme(); agentsUI.applyFont(); resetChoices(); close(); draw(); }, 'primary')))];
   });
 }
 

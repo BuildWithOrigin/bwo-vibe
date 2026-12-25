@@ -11,13 +11,12 @@ const LOCAL = process.env.LOCALAPPDATA ?? '';
 export const STUDIO_MCP = path.join(LOCAL, 'Roblox', 'mcp.bat');
 const PLUGINS = path.join(LOCAL, 'Roblox', 'Plugins');
 
-const where = async (name) => {
-  try { return (await run('where.exe', [name], { windowsHide: true })).stdout.split(/\r?\n/).filter(Boolean); } catch { return []; }
-};
+/** Programs of that name on PATH. Not where.exe: its output garbles accented folders. */
+const where = (name) => process.env.PATH.replaceAll('"', '').split(';').filter(Boolean).flatMap((d) => ['.exe', '.cmd', ''].map((ext) => path.join(d, name + ext))).filter((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile());
 
 async function findClaude() {
   const home = path.join(process.env.USERPROFILE ?? '', '.local', 'bin', 'claude.exe');
-  for (const p of [...await where('claude'), home]) {
+  for (const p of [...where('claude'), home]) {
     if (/\.exe$/i.test(p) && fs.existsSync(p)) return p;
     const npm = path.join(path.dirname(p), 'node_modules/@anthropic-ai/claude-code/bin/claude.exe');
     if (fs.existsSync(npm)) return npm;
@@ -26,7 +25,7 @@ async function findClaude() {
 }
 
 async function findCodex() {
-  for (const p of [...await where('codex'), path.join(LOCAL, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')]) {
+  for (const p of [...where('codex'), path.join(LOCAL, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')]) {
     if (/\.exe$/i.test(p) && fs.existsSync(p)) return p;
     try { // npm or pnpm shim: finds the program the way Codex's own launcher does
       const js = /"%(?:~dp0|dp0%)\\([^"]*codex\.js)"/.exec(fs.readFileSync(p, 'utf8'))[1];

@@ -1,5 +1,5 @@
 import { h, fill, icon, button, call, toast, confirmBox, fileUrl, ago } from './util.js';
-import { S, MODES, MODELS, modelOf, select, draw, go } from './app.js';
+import { S, MODES, MODELS, modelOf, accountSelect, select, draw, go } from './app.js';
 import { viewer, thumbnail } from './viewer.js';
 import * as agentsUI from './agents.js';
 
@@ -156,13 +156,14 @@ export function mountAtelier(body, p) {
   function drawBar() {
     const text = h('textarea', { rows: 2, placeholder: `Ex. : ${PLACEHOLDER[S.tool]}`, 'aria-label': 'Description', oninput: (e) => { m.text[S.tool] = e.target.value; }, onkeydown: (e) => { if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); bar.requestSubmit(); } } });
     text.value = m.text[S.tool] ?? '';
+    const model = () => m.models[S.tool] ?? modelOf(S.jobs[S.tool].role), account = accountSelect(m.account, (v) => { m.account = v; }, { hidden: model() === 'chatgpt' });
     fill(bar, ...[m.refs.length > 0 && h('div.row', {}, m.refs.map((r) => h('span.chip', { title: r }, r.split(/[\\/]/).pop(), button('', 'x', () => { m.refs = m.refs.filter((x) => x !== r); drawBar(); }, 'ghost tiny', { title: 'Retirer' })))), text,
-      h('div.row.between', {}, h('div.row', {}, select({ 1: '1 version', 2: '2 variantes', 3: '3 variantes', 4: '4 variantes', 6: '6 variantes' }, String(m.variants), (v) => { m.variants = +v; }, 'Variantes'), select(MODELS, m.models[S.tool] ?? modelOf(S.jobs[S.tool].role), (v) => { m.models[S.tool] = v; }, 'Modèle'), select(MODES, m.mode ?? S.settings.mode, (v) => { m.mode = v; }, 'Permissions')),
+      h('div.row.between', {}, h('div.row', {}, select({ 1: '1 version', 2: '2 variantes', 3: '3 variantes', 4: '4 variantes', 6: '6 variantes' }, String(m.variants), (v) => { m.variants = +v; }, 'Variantes'), select(MODELS, model(), (v) => { m.models[S.tool] = v; account.hidden = !S.accounts.length || v === 'chatgpt'; }, 'Modèle'), account, select(MODES, m.mode ?? S.settings.mode, (v) => { m.mode = v; }, 'Permissions')),
         h('button.btn.primary', { type: 'submit' }, icon('atelier'), 'Créer'))].filter(Boolean));
   }
   bar.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const pane = await call('runJob', p.id, { kind: S.tool, description: m.text[S.tool] ?? '', variants: m.variants, refs: m.refs, model: m.models[S.tool], mode: m.mode });
+    const pane = await call('runJob', p.id, { kind: S.tool, description: m.text[S.tool] ?? '', variants: m.variants, refs: m.refs, model: m.models[S.tool], account: m.account, mode: m.mode });
     agentsUI.onPane(pane);
     m.text[S.tool] = ''; m.refs = [];
     drawBar(); paint();

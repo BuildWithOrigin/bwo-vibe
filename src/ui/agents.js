@@ -1,7 +1,7 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { h, fill, icon, button, call, toast, menu, promptBox, confirmBox } from './util.js';
-import { S, MODES, MODELS, BY_ROLE, modelOf, maker, select, draw, go } from './app.js';
+import { S, MODES, MODELS, BY_ROLE, modelOf, maker, accountSelect, select, draw, go } from './app.js';
 
 const STATES = { idle: 'Prêt', working: 'Au travail', waiting: 'Attend ta réponse', done: 'Terminé', interrupted: 'Interrompu', error: 'Erreur', exited: 'Arrêté', paused: 'En pause', shell: 'Terminal' };
 const THEME = { background: '#14110f', foreground: '#eee6de', cursor: '#ff7a1a', cursorAccent: '#14110f', selectionBackground: '#6b3a14', black: '#27201b', brightBlack: '#8a7a6c', red: '#ff7b72', green: '#8fd460', yellow: '#e8c35a', blue: '#79b8ff', magenta: '#d2a8ff', cyan: '#6fd6d0', white: '#eee6de' };
@@ -77,10 +77,12 @@ export async function add(projectId, opts) {
   terms.get(pane.id)?.term.focus();
 }
 
-function addMenu(anchor, projectId, model) {
+function addMenu(anchor, projectId, model, account) {
+  const by = S.accounts.find((a) => a.id === (account ?? S.settings.account))?.name;
   const claude = S.settings.model === 'chatgpt' ? 'opus' : S.settings.model;
-  menu(anchor, [...Object.entries(S.roles).map(([k, r]) => [`${r.label} — ${r.hint} · ${maker(model ?? modelOf(k))}`, 'agents', () => add(projectId, { role: k, model })]), null,
-    model !== claude && ['Tout avec Claude…', 'redo', () => addMenu(anchor, projectId, claude)], model !== 'chatgpt' && ['Tout avec ChatGPT…', 'redo', () => addMenu(anchor, projectId, 'chatgpt')],
+  menu(anchor, [...Object.entries(S.roles).map(([k, r]) => [`${r.label} — ${r.hint} · ${maker(model ?? modelOf(k))}${by && maker(model ?? modelOf(k)) === 'Claude' ? ` (${by})` : ''}`, 'agents', () => add(projectId, { role: k, model, account })]), null,
+    model !== claude && ['Tout avec Claude…', 'redo', () => addMenu(anchor, projectId, claude, account)], model !== 'chatgpt' && ['Tout avec ChatGPT…', 'redo', () => addMenu(anchor, projectId, 'chatgpt')],
+    ...(S.accounts.length && model !== 'chatgpt' ? [{ id: '', name: 'Compte principal' }, ...S.accounts].filter((a) => a.id !== (account ?? S.settings.account)).map((a) => [`Avec le compte « ${a.name} »…`, 'redo', () => addMenu(anchor, projectId, model, a.id)]) : []),
     ['Terminal PowerShell', 'terminal', () => add(projectId, { type: 'terminal' })]]);
 }
 export function headActions(p) {
@@ -90,16 +92,17 @@ export function headActions(p) {
   }), button('Ajouter un agent', 'plus', (e) => addMenu(e.currentTarget, p.id), 'primary')];
 }
 
-const lasting = { counts: {}, model: undefined, mode: undefined }; // undefined: follows the settings
-export function resetChoices() { lasting.model = lasting.mode = undefined; }
+const lasting = { counts: {}, accounts: {}, model: undefined, mode: undefined }; // undefined: follows the settings
+export function resetChoices() { lasting.model = lasting.mode = undefined; lasting.accounts = {}; }
 /** The empty session: choose a team, then launch it. */
 function launcher(p) {
   const st = of(p.id);
+  const teamOf = ({ counts, accounts = {} }) => Object.entries(counts).flatMap(([role, n]) => Array(n).fill({ role, account: accounts[role] }));
   const total = () => Object.values(lasting.counts).reduce((a, b) => a + b, 0);
-  const go1 = h('button.btn.primary.big', { onclick: () => launch(Object.entries(lasting.counts).flatMap(([role, n]) => Array(n).fill({ role }))) });
+  const go1 = h('button.btn.primary.big', { onclick: () => launch(teamOf(lasting)) });
   const save = button('Garder cette équipe', 'check', async () => {
     const name = await promptBox('Garder cette équipe', 'Nom de l’équipe');
-    if (name) { S.presets = await call('savePresets', [...S.presets, { name, counts: { ...lasting.counts } }]); draw(); }
+    if (name) { S.presets = await call('savePresets', [...S.presets, { name, counts: { ...lasting.counts }, accounts: S.accounts.length ? Object.fromEntries(Object.entries(lasting.counts).filter(([, n]) => n).map(([k]) => [k, lasting.accounts[k] ?? S.settings.account])) : {} }]); draw(); }
   }, 'ghost');
   const paint = () => { go1.replaceChildren(icon('play'), total() ? `Lancer ${total()} agent${total() > 1 ? 's' : ''}` : 'Choisis au moins un agent'); go1.disabled = !total(); save.hidden = !total(); };
   if (!total()) lasting.counts = { general: 1 };
@@ -111,8 +114,10 @@ function launcher(p) {
   const cards = Object.entries(S.roles).map(([k, r]) => {
     const n = h('output', {}, String(lasting.counts[k] ?? 0));
     const card = h('div.role', { class: lasting.counts[k] ? 'on' : '' });
-    const step = (d) => { lasting.counts[k] = Math.min(6, Math.max(0, (lasting.counts[k] ?? 0) + d)); n.textContent = lasting.counts[k]; card.classList.toggle('on', lasting.counts[k] > 0); paint(); };
-    card.append(h('div', {}, h('strong', {}, r.label, h('span.maker', {}, maker(lasting.model ?? modelOf(k)))), h('small', {}, r.hint)), h('div.stepper', {}, h('button', { onclick: () => step(-1), 'aria-label': `Moins de ${r.label}` }, '−'), n, h('button', { onclick: () => step(1), 'aria-label': `Plus de ${r.label}` }, '+')));
+    const claude = maker(lasting.model ?? modelOf(k)) === 'Claude';
+    const account = accountSelect(lasting.accounts[k], (v) => { lasting.accounts[k] = v; }, { label: `Compte Claude : ${r.label}`, hidden: !claude || !lasting.counts[k] });
+    const step = (d) => { lasting.counts[k] = Math.min(6, Math.max(0, (lasting.counts[k] ?? 0) + d)); n.textContent = lasting.counts[k]; card.classList.toggle('on', lasting.counts[k] > 0); account.hidden = !S.accounts.length || !claude || !lasting.counts[k]; paint(); };
+    card.append(h('div', {}, h('strong', {}, r.label, h('span.maker', {}, maker(lasting.model ?? modelOf(k)))), h('small', {}, r.hint), account), h('div.stepper', {}, h('button', { onclick: () => step(-1), 'aria-label': `Moins de ${r.label}` }, '−'), n, h('button', { onclick: () => step(1), 'aria-label': `Plus de ${r.label}` }, '+')));
     return card;
   });
   paint();
@@ -120,7 +125,7 @@ function launcher(p) {
     h('div.roles', {}, cards),
     h('div.row.center', {}, select({ [BY_ROLE]: 'Modèle selon le rôle', ...MODELS }, lasting.model ?? BY_ROLE, (v) => { lasting.model = v === BY_ROLE ? undefined : v; draw(); }, 'Modèle'), select(MODES, lasting.mode ?? S.settings.mode, (v) => { lasting.mode = v; }, 'Permissions')),
     h('div.row.center', {}, go1, save),
-    S.presets.length > 0 && h('div.presets', {}, h('h3', {}, 'Tes équipes'), S.presets.map((pr, i) => h('div.chip', {}, h('button', { onclick: () => launch(Object.entries(pr.counts).flatMap(([role, n]) => Array(n).fill({ role }))) }, icon('play', 13), pr.name), button('', 'x', async () => { S.presets = await call('savePresets', S.presets.filter((_, j) => j !== i)); draw(); }, 'ghost tiny', { title: `Supprimer l’équipe ${pr.name}` })))));
+    S.presets.length > 0 && h('div.presets', {}, h('h3', {}, 'Tes équipes'), S.presets.map((pr, i) => h('div.chip', {}, h('button', { onclick: () => launch(teamOf(pr)) }, icon('play', 13), pr.name), button('', 'x', async () => { S.presets = await call('savePresets', S.presets.filter((_, j) => j !== i)); draw(); }, 'ghost tiny', { title: `Supprimer l’équipe ${pr.name}` })))));
 }
 
 export function mount(body, p) {
@@ -137,7 +142,7 @@ export function mount(body, p) {
     if (pane.state !== 'done') st.seen.delete(pane.id);
     el.parentElement.dataset.state = pane.state;
     el.parentElement.classList.toggle('seen', st.seen.has(pane.id));
-    fill(el, h('i.dot'), h('strong', {}, pane.mission || pane.name), pane.mission && h('small', {}, pane.name), h('span.activity', { title: pane.activity ?? '' }, pane.activity || STATES[pane.state]),
+    fill(el, h('i.dot'), h('strong', {}, pane.mission || pane.name), pane.mission && h('small', {}, pane.name), pane.account && h('small.account', { title: 'Compte Claude' }, S.accounts.find((a) => a.id === pane.account)?.name), h('span.activity', { title: pane.activity ?? '' }, pane.activity || STATES[pane.state]),
       ['waiting', 'done', 'error'].includes(pane.state) && h('b.state', {}, STATES[pane.state]), holds && h('b.state.studio', {}, 'Studio'),
       button('', 'max', () => { st.max = st.max === pane.id ? null : pane.id; draw(); }, 'ghost tiny', { title: st.max === pane.id ? 'Réduire' : 'Agrandir' }),
       button('', 'dots', (e) => menu(e.currentTarget, [

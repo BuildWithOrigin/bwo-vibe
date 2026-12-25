@@ -1,9 +1,11 @@
 import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, protocol, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { Projects } from './projects.js';
 import { Agents, CHATGPT } from './agents.js';
 import { codexReady } from './codex.js';
+import { createAccountDir, accountStatus, signIn, signOut } from './accounts.js';
 import { History } from './history.js';
 import { startServer } from './server.js';
 import { makeToolset, publishImage, captureStudio, linkedStudio } from './toolset.js';
@@ -91,14 +93,14 @@ async function modelFor(role, asked) {
 
 /** Everything the interface can ask for. */
 const api = {
-  init: async () => ({ projects: projects.list(), presets: projects.state.presets, settings: projects.state.settings, tools: await detectTools(), roles: ROLES, jobs: KIND_JOBS, version: app.getVersion(), update }),
+  init: async () => ({ projects: projects.list(), presets: projects.state.presets, accounts: projects.state.accounts, settings: projects.state.settings, tools: await detectTools(), roles: ROLES, jobs: KIND_JOBS, version: app.getVersion(), update }),
   detectTools: () => detectTools(true),
   link: (key) => { if (Object.hasOwn(LINKS, key)) return shell.openExternal(LINKS[key]); },
   copy: (text) => clipboard.writeText(String(text)),
   pasteText: () => clipboard.readText(),
   saveSettings: (s) => {
-    const { projectsDir, model, visualModel, mode, fontSize, theme } = { ...projects.state.settings, ...s };
-    projects.state.settings = { projectsDir, model, visualModel, mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: theme === 'sombre' ? 'sombre' : 'clair' };
+    const { projectsDir, model, visualModel, account, mode, fontSize, theme } = { ...projects.state.settings, ...s };
+    projects.state.settings = { projectsDir, model, visualModel, account: projects.state.accounts.some((a) => a.id === account) ? account : '', mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: theme === 'sombre' ? 'sombre' : 'clair' };
     projects.save();
     win.setTitleBarOverlay(BAR[projects.state.settings.theme]);
     return projects.state.settings;
@@ -110,6 +112,32 @@ const api = {
     if (!mayLeave('Mettre à jour')) return;
     leaving = true;
     installUpdate();
+  },
+  /** The Claude accounts, the main one first, with who is signed in. */
+  accounts: () => Promise.all([{ id: '', name: 'Compte principal' }, ...projects.state.accounts].map(async (a) => ({
+    ...a, ...(tools.claude ? await accountStatus(projects.accountDir(a.id)) : { connected: null }),
+    agents: a.id ? projects.state.projects.flatMap((p) => p.panes).filter((x) => x.account === a.id).length : 0,
+  }))),
+  addAccount: (name) => {
+    const account = { id: randomUUID(), name: String(name).trim().slice(0, 40) };
+    if (!account.name) throw new Error('Donne un nom à ce compte.');
+    projects.state.accounts.push(account);
+    createAccountDir(projects.accountDir(account.id));
+    projects.save();
+    return { id: account.id, accounts: projects.state.accounts };
+  },
+  signIn: (id) => { if (!tools.claude) throw new Error('Claude Code n’est pas installé.'); return signIn(projects.accountDir(id)); },
+  /** Closes the account's agents, signs it out and sends its folder to the recycle bin. */
+  removeAccount: async (id) => {
+    const dir = projects.accountDir(id), { state } = projects;
+    for (const p of state.projects) for (const x of p.panes.filter((x) => x.account === id)) agents.close(p.id, x.id);
+    await signOut(dir);
+    if (fs.existsSync(dir)) await shell.trashItem(dir).catch(() => { throw new Error('Un autre programme utilise le dossier de ce compte. Ferme-le, puis supprime à nouveau le compte.'); });
+    state.accounts = state.accounts.filter((a) => a.id !== id);
+    if (state.settings.account === id) state.settings.account = '';
+    for (const pr of state.presets) for (const role in pr.accounts) if (pr.accounts[role] === id) delete pr.accounts[role];
+    projects.save();
+    return { accounts: state.accounts, settings: state.settings, presets: state.presets };
   },
   savePresets: (list) => { projects.state.presets = list.slice(0, 50); projects.save(); return projects.state.presets; },
   pickFolder: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; },
@@ -138,14 +166,14 @@ const api = {
   write: (paneId, data) => agents.write(paneId, data),
   resize: (paneId, cols, rows) => agents.resize(paneId, cols, rows),
   freeStudio: (id) => agents.freeStudio(id),
-  runJob: async (projectId, { kind, description, variants, refs = [], model, mode }) => {
+  runJob: async (projectId, { kind, description, variants, refs = [], model, mode, account }) => {
     const project = projects.get(projectId);
     if (!KIND_JOBS[kind]) throw new Error('Outil inconnu');
     description = String(description).trim();
     if (!description) throw new Error('Décris ce que tu veux.');
     model = await modelFor(KIND_JOBS[kind].role, model);
     const files = refs.map((r) => (path.isAbsolute(r) ? r : assets.normalize(project, r)));
-    return agents.start({ projectId, role: KIND_JOBS[kind].role, tab: 'atelier', name: `Atelier ${KIND_JOBS[kind].label}`, model, mode, prompt: jobPrompt(kind, description, variants, files), job: { kind, description: description.slice(0, 2000), at: Date.now() } });
+    return agents.start({ projectId, role: KIND_JOBS[kind].role, tab: 'atelier', name: `Atelier ${KIND_JOBS[kind].label}`, model, mode, account, prompt: jobPrompt(kind, description, variants, files), job: { kind, description: description.slice(0, 2000), at: Date.now() } });
   },
 
   assets: (id) => assets.listAssets(projects.get(id)),

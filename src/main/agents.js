@@ -11,6 +11,7 @@ import { ROLES, briefing } from './roles.js';
 import { studioTool, decide, FREE } from './guard.js';
 import { studioFor, listStudios } from './studio.js';
 import { codexArgs } from './codex.js';
+import { agentEnv } from './accounts.js';
 
 const HOOKS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStop', 'SessionEnd'];
 const READY = ['done', 'interrupted', 'error']; // turn over: a message can be typed in
@@ -40,8 +41,8 @@ export class Agents {
   }
 
   static view(p) {
-    const { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job } = p;
-    return { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, live: !!p.pty };
+    const { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account } = p;
+    return { id, projectId, type, role, name, tab, state, mission, activity, activityAt, started, job, account, live: !!p.pty };
   }
   list(projectId) {
     const live = [...this.panes.values()].filter((p) => p.projectId === projectId);
@@ -55,23 +56,24 @@ export class Agents {
   #set(p, patch) { Object.assign(p, patch); this.#changed(p); }
   #persist(p) {
     const project = this.projects.get(p.projectId);
-    const { id, type, role, name, tab, sessionId, started, mission, model, mode, job, queue, pending } = p;
-    const saved = { id, type, role, name, tab, sessionId, started, mission, model, mode, job, queue, pending };
+    const { id, type, role, name, tab, sessionId, started, mission, model, mode, job, queue, pending, account } = p;
+    const saved = { id, type, role, name, tab, sessionId, started, mission, model, mode, job, queue, pending, account };
     const i = project.panes.findIndex((x) => x.id === id);
     if (i < 0) project.panes.push(saved); else project.panes[i] = saved;
     this.projects.save();
   }
 
-  start({ projectId, type = 'claude', role = 'general', tab = 'principal', name, prompt = '', model, mode, job, command }) {
+  start({ projectId, type = 'claude', role = 'general', tab = 'principal', name, prompt = '', model, mode, job, command, account }) {
     const project = this.projects.get(projectId);
     if (type !== 'claude') role = 'terminal';
     const s = this.projects.state.settings;
     model ??= s.model;
+    account = type === 'claude' && model !== CHATGPT ? account ?? s.account : undefined;
     const label = type === 'claude' ? (name || ROLES[role]?.label || 'Agent') + (model === CHATGPT ? ' ChatGPT' : '') : 'Terminal';
     const taken = new Set(this.list(projectId).map((p) => p.name));
     let unique = label;
     for (let i = 2; taken.has(unique); i++) unique = `${label} ${i}`;
-    const pane = { id: randomUUID(), projectId, type, role, tab, job, name: unique, model, mode: mode ?? s.mode, sessionId: randomUUID(), started: false };
+    const pane = { id: randomUUID(), projectId, type, role, tab, job, account, name: unique, model, mode: mode ?? s.mode, sessionId: randomUUID(), started: false };
     return this.#launch(project, pane, { prompt, command });
   }
 
@@ -91,6 +93,7 @@ export class Agents {
 
   #launch(project, pane, { prompt, command, resume }) {
     let file, args;
+    const accountDir = this.projects.accountDir(pane.account); // its conversation lives there too
     pane.token = randomUUID();
     if (pane.type === 'claude') {
       const codex = pane.model === CHATGPT;
@@ -101,10 +104,7 @@ export class Agents {
       file = 'powershell.exe';
       args = command ? ['-NoLogo', '-NoExit', '-Command', command] : ['-NoLogo'];
     }
-    // An app started from inside Claude Code must not pass that session's identity on.
-    const nested = process.env.CLAUDECODE;
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^ELECTRON_/.test(k) && !(nested && /^(CLAUDECODE$|CLAUDE_CODE_)/.test(k))));
-    const term = pane.pty = pty.spawn(file, args, { name: 'xterm-256color', cols: 100, rows: 30, cwd: project.dir, env: { ...env, COLORTERM: 'truecolor' } });
+    const term = pane.pty = pty.spawn(file, args, { name: 'xterm-256color', cols: 100, rows: 30, cwd: project.dir, env: { ...agentEnv(accountDir), COLORTERM: 'truecolor' } });
     Object.assign(pane, { state: pane.type === 'claude' ? 'idle' : 'shell', activity: '', queue: [], pending: prompt || undefined, asking: new Set() });
     this.panes.set(pane.id, pane);
     term.onData((data) => this.emit('data', { paneId: pane.id, data }));
