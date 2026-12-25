@@ -1,0 +1,277 @@
+import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, protocol, shell } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Projects } from './projects.js';
+import { Agents } from './agents.js';
+import { History } from './history.js';
+import { startServer } from './server.js';
+import { makeToolset, publishImage, captureStudio, linkedStudio } from './toolset.js';
+import { detectTools, tools, run } from './tools.js';
+import { handler } from './protocol.js';
+import { ROLES, KIND_JOBS, jobPrompt } from './roles.js';
+import { inside, slash } from './store.js';
+import { readMap } from './map.js';
+import * as assets from './assets.js';
+import * as st from './studio.js';
+import { update, watchUpdates, checkUpdate, installUpdate } from './updates.js';
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'bwo', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
+app.setAppUserModelId('fr.bwo.vibe');
+
+const LINKS = {
+  claude: 'https://code.claude.com/docs/en/setup', rojo: 'https://rojo.space/docs/v7/getting-started/installation/', blender: 'https://www.blender.org/download/',
+  doc: 'https://vibe.buildwithorigin.fr/docs/installation', site: 'https://www.buildwithorigin.fr', versions: 'https://github.com/BuildWithOrigin/bwo-vibe/releases',
+  studio: 'https://create.roblox.com/', git: 'https://git-scm.com/download/win', creator: 'https://create.roblox.com/dashboard/creations', mcp: 'https://create.roblox.com/docs/studio/mcp',
+};
+const PAGE = 'bwo://app/src/ui/index.html';
+
+// Window buttons, in the colours of style.css.
+const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, sombre: { color: '#14100d', symbolColor: '#b09f91', height: 44 } };
+
+let win, projects, agents, history, leaving = false;
+const open = new Map(); // project id -> folder watcher
+
+const emit = (type, payload) => { if (win && !win.isDestroyed()) win.webContents.send('event', type, payload); };
+
+function changed(projectId) { emit('files', { projectId }); }
+
+function attention(pane, title, body) {
+  if (win.isFocused() || !Notification.isSupported()) return;
+  const n = new Notification({ title, body });
+  n.on('click', () => { win.show(); win.focus(); emit('goto', { projectId: pane.projectId, section: 'assets' }); });
+  n.show();
+}
+
+function watch(project) {
+  let timer;
+  const w = fs.watch(project.dir, { recursive: true }, (_e, file) => {
+    if (file && file.split(path.sep).some((s) => assets.SKIP.has(s))) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => changed(project.id), 500);
+  });
+  w.on('error', () => w.close());
+  return w;
+}
+
+function closeProject(id) {
+  agents.pause(id);
+  st.rojoStop(id);
+  open.get(id)?.close();
+  open.delete(id);
+}
+
+async function gameStatus(id) {
+  const project = projects.get(id);
+  const studios = await st.listStudios();
+  const linked = st.studioFor(project, studios);
+  return { studios: studios.map((s) => ({ key: st.placeKey(s), name: s.name, mode: s.mode })), linked: linked && { key: st.placeKey(linked), name: linked.name, mode: linked.mode }, place: project.place ?? null, rojo: st.rojoStatus(id), holder: agents.holder(id) };
+}
+
+const noteFile = (id, name) => {
+  if (!/^[^\\/:*?"<>|]+\.md$/.test(name)) throw new Error('Nom de note invalide');
+  return inside(projects.get(id).dir, path.join('notes', name));
+};
+
+/** Everything the interface can ask for. */
+const api = {
+  init: async () => ({ projects: projects.list(), presets: projects.state.presets, settings: projects.state.settings, tools: await detectTools(), roles: ROLES, jobs: KIND_JOBS, version: app.getVersion(), update }),
+  detectTools: () => detectTools(true),
+  link: (key) => { if (Object.hasOwn(LINKS, key)) return shell.openExternal(LINKS[key]); },
+  copy: (text) => clipboard.writeText(String(text)),
+  pasteText: () => clipboard.readText(),
+  saveSettings: (s) => {
+    const { projectsDir, model, mode, fontSize, theme } = { ...projects.state.settings, ...s };
+    projects.state.settings = { projectsDir, model, mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: theme === 'sombre' ? 'sombre' : 'clair' };
+    projects.save();
+    win.setTitleBarOverlay(BAR[projects.state.settings.theme]);
+    return projects.state.settings;
+  },
+  checkUpdate,
+  installUpdate: () => {
+    if (update.state !== 'prete' || !mayLeave('Mettre à jour')) return;
+    leaving = true;
+    installUpdate();
+  },
+  savePresets: (list) => { projects.state.presets = list.slice(0, 50); projects.save(); return projects.state.presets; },
+  pickFolder: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; },
+
+  projects: () => projects.list(),
+  createProject: (name) => projects.create(name),
+  addProject: async () => { const dir = await api.pickFolder(); return dir && projects.add(dir); },
+  renameProject: (id, name) => { name = String(name).trim().slice(0, 80); if (name) projects.update(id, { name }); },
+  forgetProject: (id) => { closeProject(id); projects.forget(id); },
+  revealProject: (id) => shell.openPath(projects.get(id).dir),
+  openProject: (id) => {
+    const project = projects.get(id);
+    if (!fs.existsSync(project.dir)) throw new Error(`Dossier introuvable : ${project.dir}`);
+    if (!open.has(id)) {
+      open.set(id, watch(project));
+      history.snapshot(project, 'Ouverture du projet').catch((e) => emit('toast', { text: e.message, bad: true }));
+    }
+    return { panes: agents.list(id), holder: agents.holder(id) };
+  },
+  closeProject,
+
+  startAgent: (opts) => agents.start(opts),
+  resumeAgent: (projectId, paneId) => agents.resume(projectId, paneId),
+  closeAgent: (projectId, paneId) => agents.close(projectId, paneId),
+  pauseProject: (id) => agents.pause(id),
+  write: (paneId, data) => agents.write(paneId, data),
+  resize: (paneId, cols, rows) => agents.resize(paneId, cols, rows),
+  freeStudio: (id) => agents.freeStudio(id),
+  runJob: (projectId, { kind, description, variants, refs = [], model, mode }) => {
+    const project = projects.get(projectId);
+    if (!KIND_JOBS[kind]) throw new Error('Outil inconnu');
+    description = String(description).trim();
+    if (!description) throw new Error('Décris ce que tu veux.');
+    const files = refs.map((r) => (path.isAbsolute(r) ? r : assets.normalize(project, r)));
+    return agents.start({ projectId, role: KIND_JOBS[kind].role, tab: 'atelier', name: `Atelier ${KIND_JOBS[kind].label}`, model, mode, prompt: jobPrompt(kind, description, variants, files), job: { kind, description: description.slice(0, 2000), at: Date.now() } });
+  },
+
+  assets: (id) => assets.listAssets(projects.get(id)),
+  seenAsset: (id, rel) => { if (assets.entryOf(projects.get(id), rel)?.fresh) assets.patch(projects.get(id), assets.normalize(projects.get(id), rel), { fresh: false }); },
+  verdict: (id, rels, accepted, remark = '') => {
+    const project = projects.get(id);
+    const requests = new Set();
+    for (const p of rels) {
+      const rel = assets.normalize(project, p);
+      assets.register(project, rel, { status: accepted ? 'validated' : 'refused', remark, fresh: false });
+      const { requestId } = assets.entryOf(project, rel);
+      if (requestId) requests.add(requestId);
+    }
+    const all = assets.listAssets(project);
+    for (const requestId of requests) {
+      const group = all.filter((a) => a.requestId === requestId);
+      if (group.some((a) => a.status === 'review')) continue;
+      const lines = group.map((a) => `- ${a.path} : ${a.status === 'validated' ? 'ACCEPTÉ' : 'À REFAIRE'}${a.remark ? ` — ${a.remark}` : ''}`);
+      const sent = agents.deliver(id, group[0].agentId, `Réponse de l'utilisateur à ta demande d'avis :\n${lines.join('\n')}`);
+      if (sent === 'absent') emit('toast', { text: 'Réponse gardée. L’agent qui avait posé la question a été fermé.' });
+    }
+    changed(id);
+  },
+  publishAsset: async (id, rel) => { const r = await publishImage(projects.get(id), rel); changed(id); return r; },
+  restoreRevision: (id, rel, rev) => { assets.restoreRevision(projects.get(id), assets.normalize(projects.get(id), rel), rev); changed(id); },
+  deleteAsset: async (id, rel) => {
+    const project = projects.get(id);
+    rel = assets.normalize(project, rel);
+    await shell.trashItem(inside(project.dir, rel));
+    assets.forgetAsset(project, rel);
+    changed(id);
+  },
+  revealAsset: (id, rel) => shell.showItemInFolder(inside(projects.get(id).dir, rel)),
+  exportAsset: async (id, rel) => {
+    const src = inside(projects.get(id).dir, rel);
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.basename(rel) });
+    if (!r.canceled) fs.copyFileSync(src, r.filePath);
+    return !r.canceled;
+  },
+  importFiles: async (id, files) => {
+    if (!files) {
+      const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Assets', extensions: ['png', 'jpg', 'jpeg', 'webp', 'svg', 'gif', 'glb', 'gltf', 'fbx', 'obj', 'wav', 'mp3', 'ogg', 'flac', 'mp4', 'webm'] }] });
+      files = r.canceled ? [] : r.filePaths;
+    }
+    return files.map((f) => api.copyInto(id, f));
+  },
+  copyInto: (id, file) => {
+    const project = projects.get(id);
+    const kind = assets.kindOf(slash(file)) ?? (() => { throw new Error(`Type de fichier non pris en charge : ${path.basename(file)}`); })();
+    const folder = { modele: 'modeles', animation: 'animations', son: 'sons', miniature: 'miniatures', icone: 'icones', video: 'videos', interface: 'interfaces' }[kind] ?? 'images';
+    const { name, ext } = path.parse(file);
+    const dir = kind === 'vfx' ? 'src/shared/vfx' : `art/${folder}`;
+    let rel = `${dir}/${name}${ext}`;
+    for (let i = 2; fs.existsSync(inside(project.dir, rel)); i++) rel = `${dir}/${name}-${i}${ext}`;
+    fs.mkdirSync(path.dirname(inside(project.dir, rel)), { recursive: true });
+    fs.copyFileSync(file, inside(project.dir, rel));
+    assets.register(project, rel, { kind, status: 'validated', agent: 'Toi', fresh: false });
+    changed(id);
+    return rel;
+  },
+  library: (exceptId) => projects.list().filter((p) => p.id !== exceptId && !p.missing).flatMap((p) => assets.listAssets(p).slice(0, 200).map((a) => ({ ...a, projectId: p.id, project: p.name }))),
+  copyFromLibrary: (toId, fromId, rel) => api.copyInto(toId, inside(projects.get(fromId).dir, rel)),
+  readText: (id, rel) => {
+    const file = inside(projects.get(id).dir, rel);
+    if (fs.statSync(file).size > 2e6) throw new Error('Fichier trop gros pour être affiché.');
+    return fs.readFileSync(file, 'utf8');
+  },
+
+  map: (id) => readMap(projects.get(id)),
+  history: (id) => history.list(projects.get(id)),
+  snapshot: (id, label) => history.snapshot(projects.get(id), String(label || 'Sauvegarde manuelle').slice(0, 200)),
+  restore: (id, sha) => history.restore(projects.get(id), sha),
+
+  notes: (id) => { const dir = path.join(projects.get(id).dir, 'notes'); return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')) : []; },
+  // Windows sees « Idee.md » and « idee.md » as one file: open the existing note, never empty it.
+  createNote: (id, name) => { const known = api.notes(id).find((n) => n.toLowerCase() === name.toLowerCase()); if (!known) api.writeNote(id, name, ''); return known ?? name; },
+  readNote: (id, name) => fs.readFileSync(noteFile(id, name), 'utf8'),
+  writeNote: (id, name, text) => { const f = noteFile(id, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); },
+
+  game: gameStatus,
+  linkPlace: (id, key) => { projects.update(id, { place: key ?? undefined }); return gameStatus(id); },
+  openPlace: async (id) => { const file = await st.placeFile(projects.get(id)); const err = await shell.openPath(file); if (err) throw new Error(err); return path.basename(file); },
+  rojoStart: (id) => { st.rojoStart(projects.get(id), () => emit('game', { projectId: id })); },
+  rojoStop: (id) => st.rojoStop(id),
+  installRojoPlugin: async () => { await run(tools.rojo, ['plugin', 'install'], { windowsHide: true }); return detectTools(); },
+  play: async (id, start) => {
+    const holder = agents.holder(id);
+    if (holder) throw new Error(`Studio est occupé par l’agent « ${holder.name} ».`);
+    const s = await linkedStudio(projects.get(id));
+    await st.studio.call('start_stop_play', { studio_id: s.id, is_start: !!start }, 60000);
+    return gameStatus(id);
+  },
+  capture: async (id) => {
+    const project = projects.get(id);
+    const rel = await captureStudio(project, `art/captures/capture-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`);
+    assets.register(project, rel, { status: 'validated', agent: 'Toi', fresh: false });
+    changed(id);
+    return slash(rel);
+  },
+  console: async (id) => (await st.studio.call('get_console_output', { studio_id: (await linkedStudio(projects.get(id))).id })).text,
+};
+
+/** Asks before stopping agents at work. */
+function mayLeave(action) {
+  const busy = agents.busy();
+  return !busy || dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Annuler', action], defaultId: 0, cancelId: 0, message: `${busy} agent(s) travaillent encore.`, detail: `${action} les arrête. Leurs conversations pourront être reprises.` }) === 1;
+}
+
+function createWindow() {
+  const bar = BAR[projects.state.settings.theme] ?? BAR.clair;
+  win = new BrowserWindow({
+    width: 1440, height: 900, minWidth: 940, minHeight: 600, backgroundColor: bar.color, show: false,
+    titleBarStyle: 'hidden', titleBarOverlay: bar,
+    webPreferences: { preload: path.join(import.meta.dirname, '../preload.cjs'), sandbox: true, contextIsolation: true },
+  });
+  win.removeMenu();
+  win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.session.setPermissionRequestHandler((_w, _p, answer) => answer(false));
+  win.on('close', (e) => { if (!leaving && !mayLeave('Quitter')) e.preventDefault(); });
+  win.loadURL(PAGE);
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
+  app.whenReady().then(async () => {
+    const userData = app.getPath('userData');
+    const appRoot = app.getAppPath();
+    projects = new Projects(userData, app.getPath('documents'), path.join(appRoot.replace(/app\.asar$/, 'app.asar.unpacked'), 'template'));
+    history = new History(userData);
+    const runDir = path.join(userData, 'agents');
+    fs.rmSync(runDir, { recursive: true, force: true }); // leftovers of a crash
+    agents = new Agents(projects, runDir, emit, (project, pane) => { if (tools.git) history.snapshot(project, `${pane.name}${pane.mission ? ` : ${pane.mission}` : ''}`).catch(() => {}); });
+    await detectTools();
+    await startServer(agents.byToken, (pane, event, input) => agents.hook(pane, event, input), makeToolset({ projects, agents, changed, attention }));
+    protocol.handle('bwo', handler(appRoot, projects));
+    ipcMain.handle('call', async (e, name, args) => {
+      if (e.senderFrame?.url !== PAGE || e.senderFrame !== win.webContents.mainFrame) return { error: 'Interdit' };
+      if (!Object.hasOwn(api, name)) return { error: `Fonction inconnue : ${name}` };
+      try { return { value: await api[name](...args) }; } catch (err) { return { error: err.message }; }
+    });
+    createWindow();
+    watchUpdates((u) => emit('update', u));
+  }).catch((e) => { dialog.showErrorBox('BWO Vibe n’a pas pu démarrer', e.stack ?? String(e)); app.quit(); });
+  app.on('window-all-closed', () => app.quit());
+  app.on('will-quit', () => { agents?.stopAll(); st.stopAll(); });
+}

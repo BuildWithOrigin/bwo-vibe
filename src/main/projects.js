@@ -1,0 +1,74 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { readJson, readRojo, writeJson } from './store.js';
+
+export const slug = (name) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+
+const BASE_PORT = 34900;
+
+export class Projects {
+  constructor(userData, documents, template) {
+    this.file = path.join(userData, 'etat.json');
+    this.template = template;
+    this.state = readJson(this.file, {});
+    this.state.projects ??= [];
+    this.state.presets ??= [];
+    this.state.forgotten ??= {}; // folder -> id, so that a project added again finds its history
+    this.state.settings = { projectsDir: path.join(documents, 'BWO Vibe'), model: 'opus', mode: '', fontSize: 13, theme: 'clair', ...this.state.settings };
+  }
+  save() { writeJson(this.file, this.state); }
+  get(id) {
+    const p = this.state.projects.find((x) => x.id === id);
+    if (!p) throw new Error('Projet introuvable');
+    return p;
+  }
+  list() { return this.state.projects.map((p) => ({ ...p, missing: !fs.existsSync(p.dir) })); }
+
+  add(dir) {
+    dir = path.resolve(dir);
+    const known = this.state.projects.find((p) => p.dir.toLowerCase() === dir.toLowerCase());
+    if (known) return known;
+    const rojo = readRojo(dir) ?? {};
+    const project = { id: this.state.forgotten[dir.toLowerCase()] ?? randomUUID(), port: rojo.servePort, name: rojo.name || path.basename(dir), dir, panes: [], createdAt: Date.now() };
+    this.state.projects.unshift(project);
+    this.save();
+    return project;
+  }
+
+  create(name, parent = this.state.settings.projectsDir) {
+    name = String(name).trim();
+    const folder = slug(name);
+    if (!folder) throw new Error('Donne un nom avec au moins une lettre ou un chiffre.');
+    const dir = path.join(parent, folder);
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length) throw new Error(`Le dossier ${dir} existe déjà et n'est pas vide.`);
+    const used = new Set(this.state.projects.map((p) => p.port));
+    let port = BASE_PORT;
+    while (used.has(port)) port++;
+    const copy = (from, to) => {
+      fs.mkdirSync(to, { recursive: true });
+      for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+        const src = path.join(from, e.name), dst = path.join(to, e.name.replace(/^dot_/, '.'));
+        if (e.isDirectory()) copy(src, dst);
+        else fs.writeFileSync(dst, fs.readFileSync(src, 'utf8').replaceAll('__NAME__', folder).replaceAll('"__PORT__"', String(port)));
+      }
+    };
+    copy(this.template, dir);
+    delete this.state.forgotten[path.resolve(dir).toLowerCase()]; // a new game does not inherit an old one's history
+    const project = this.add(dir);
+    Object.assign(project, { name, port });
+    this.save();
+    return project;
+  }
+
+  update(id, patch) {
+    Object.assign(this.get(id), patch);
+    this.save();
+  }
+  /** Forgets the project; its folder is left untouched. */
+  forget(id) {
+    this.state.forgotten[this.get(id).dir.toLowerCase()] = id;
+    this.state.projects = this.state.projects.filter((p) => p.id !== id);
+    this.save();
+  }
+}

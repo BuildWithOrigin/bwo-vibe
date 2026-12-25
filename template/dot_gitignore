@@ -1,0 +1,7 @@
+*.rbxl.lock
+*.rbxlx.lock
+/build/
+roblox.yml
+sourcemap.json
+*.blend1
+__pycache__/

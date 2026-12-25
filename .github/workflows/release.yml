@@ -1,0 +1,27 @@
+name: Publier
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Le tag et package.json donnent la même version
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist -- --publish never
+      # Published in one go: installed apps never see a release whose files are still uploading.
+      - run: gh release create "$GITHUB_REF_NAME" dist/BWO-Vibe-Setup.exe dist/BWO-Vibe-Setup.exe.blockmap dist/latest.yml --verify-tag --generate-notes --title "BWO Vibe ${GITHUB_REF_NAME#v}"

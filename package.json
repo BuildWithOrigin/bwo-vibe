@@ -1,0 +1,82 @@
+{
+  "name": "bwo-vibe",
+  "productName": "BWO Vibe",
+  "version": "0.2.0",
+  "description": "Crée des jeux Roblox avec plusieurs Claude Code",
+  "author": "Origin (https://www.buildwithorigin.fr)",
+  "private": true,
+  "type": "module",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "build": {
+    "appId": "fr.bwo.vibe",
+    "productName": "BWO Vibe",
+    "npmRebuild": false,
+    "files": [
+      "src/**/*",
+      "template/**/*",
+      "package.json",
+      "!node_modules/three/src/**",
+      "!node_modules/node-pty/{deps,src,third_party}/**",
+      "!node_modules/node-pty/prebuilds/{darwin,win32-arm}*/**",
+      "!**/*.pdb",
+      "!**/*.map",
+      "!node_modules/three/build/three.{webgpu,tsl,nodes}.js",
+      "!node_modules/three/build/three.cjs",
+      {
+        "from": "node_modules/three/examples/jsm",
+        "to": "node_modules/three/examples/jsm",
+        "filter": [
+          "{controls,loaders,utils,environments,curves}/**",
+          "libs/fflate.module.js"
+        ]
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**",
+      "template/**"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "language": "1036",
+      "installerLanguages": [
+        "fr_FR"
+      ],
+      "shortcutName": "BWO Vibe",
+      "artifactName": "BWO-Vibe-Setup.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "BuildWithOrigin",
+      "repo": "bwo-vibe"
+    }
+  },
+  "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/hanken-grotesk": "^5.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron-updater": "^6.8.11",
+    "node-pty": "^1.1.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "homepage": "https://vibe.buildwithorigin.fr",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BuildWithOrigin/bwo-vibe.git"
+  }
+}

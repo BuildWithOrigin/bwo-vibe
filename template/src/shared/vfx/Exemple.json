@@ -1,0 +1,11 @@
+{
+  "duration": 1.6,
+  "loop": false,
+  "emitters": [
+    { "name": "Éclat", "shape": "glow", "Burst": 1, "Lifetime": [0.35, 0.35], "Speed": [0, 0], "Size": [[0, 2], [0.3, 9], [1, 11]], "Transparency": [[0, 0.1], [1, 1]], "Color": [[0, [255, 244, 200]], [1, [255, 150, 60]]], "LightEmission": 1 },
+    { "name": "Onde", "shape": "ring", "Burst": 1, "Lifetime": [0.55, 0.55], "Speed": [0, 0], "Size": [[0, 1], [1, 14]], "Transparency": [[0, 0.2], [1, 1]], "Color": [[0, [255, 210, 120]], [1, [255, 90, 40]]], "LightEmission": 1 },
+    { "name": "Étincelles", "shape": "spark", "Burst": 45, "Lifetime": [0.5, 1.1], "Speed": [12, 26], "SpreadAngle": [180, 180], "Rotation": [0, 360], "Size": [[0, 0.7], [1, 0]], "Color": [[0, [255, 236, 170]], [1, [255, 80, 30]]], "Acceleration": [0, -28, 0], "Drag": 2.5, "LightEmission": 1 },
+    { "name": "Fumée", "shape": "smoke", "Burst": 14, "Delay": 0.08, "Lifetime": [0.9, 1.5], "Speed": [2, 6], "SpreadAngle": [180, 180], "Rotation": [0, 360], "RotSpeed": [-40, 40], "Size": [[0, 2], [1, 6]], "Transparency": [[0, 0.5], [1, 1]], "Color": [[0, [120, 96, 88]], [1, [60, 56, 60]]], "Acceleration": [0, 4, 0], "Drag": 3, "LightEmission": 0 }
+  ],
+  "lights": [{ "Color": [255, 170, 80], "Brightness": 5, "Range": 18, "Duration": 0.35 }]
+}

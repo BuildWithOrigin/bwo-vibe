@@ -1,0 +1,60 @@
+// Finds the external programs the app drives.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+
+export const run = promisify(execFile);
+const LOCAL = process.env.LOCALAPPDATA ?? '';
+export const STUDIO_MCP = path.join(LOCAL, 'Roblox', 'mcp.bat');
+const PLUGINS = path.join(LOCAL, 'Roblox', 'Plugins');
+
+const where = async (name) => {
+  try { return (await run('where.exe', [name], { windowsHide: true })).stdout.split(/\r?\n/).filter(Boolean); } catch { return []; }
+};
+
+async function findClaude() {
+  const home = path.join(process.env.USERPROFILE ?? '', '.local', 'bin', 'claude.exe');
+  for (const p of [...await where('claude'), home]) {
+    if (/\.exe$/i.test(p) && fs.existsSync(p)) return p;
+    const npm = path.join(path.dirname(p), 'node_modules/@anthropic-ai/claude-code/bin/claude.exe');
+    if (fs.existsSync(npm)) return npm;
+  }
+  return null;
+}
+
+function findBlender() {
+  const root = path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Blender Foundation');
+  try {
+    return fs.readdirSync(root).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      .map((d) => path.join(root, d, 'blender.exe')).find((p) => fs.existsSync(p)) ?? null;
+  } catch { return null; }
+}
+
+const rojoPlugin = () => { try { return fs.readdirSync(PLUGINS).some((f) => /rojo/i.test(f)); } catch { return false; } };
+
+export let tools = {};
+/** Folders added to PATH by an installer while the app was running. */
+async function refreshPath() {
+  const read = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Environment]::GetEnvironmentVariable('Path','Machine')+';'+[Environment]::GetEnvironmentVariable('Path','User')";
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-Command', read], { windowsHide: true }).catch(() => ({ stdout: '' }));
+  const known = new Set(process.env.PATH.toLowerCase().split(';'));
+  const added = stdout.trim().split(';').filter((d) => d && !known.has(d.toLowerCase()));
+  if (added.length) process.env.PATH += `;${added.join(';')}`;
+}
+
+export async function detectTools(again = false) {
+  if (again) await refreshPath();
+  const [claude, rojo, git] = await Promise.all([findClaude(), where('rojo'), where('git')]);
+  tools = {
+    claude, git: git.find((p) => /\.exe$/i.test(p)) ?? null, rojo: rojo.find((p) => /\.exe$/i.test(p)) ?? null,
+    rojoPlugin: rojoPlugin(), blender: findBlender(), studio: fs.existsSync(STUDIO_MCP) ? STUDIO_MCP : null,
+  };
+  return tools;
+}
+
+/** Shims (rokit, cmd) start the real program as a child: kill the whole tree. */
+export function killTree(pid) {
+  if (!pid) return;
+  try { execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }); } catch { /* already gone */ }
+}

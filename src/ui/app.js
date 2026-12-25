@@ -1,0 +1,209 @@
+import { h, fill, icon, button, call, toast, modal, confirmBox, promptBox, menu, cube, ago } from './util.js';
+import * as agentsUI from './agents.js';
+import { mountAssets, mountAtelier, mountLibrary } from './assets.js';
+import { mountGame, mountMap, mountNotes, mountHistory } from './game.js';
+
+export const S = { projects: [], presets: [], settings: {}, tools: {}, roles: {}, jobs: {}, open: [], current: null, section: 'agents', panel: null, holders: {}, reviews: {}, update: { state: 'aucune' } };
+const SECTIONS = { agents: ['Agents', 'agents'], atelier: ['Atelier', 'atelier'], assets: ['Assets', 'assets'], jeu: ['Mon jeu', 'jeu'], carte: ['Carte', 'carte'] };
+const PANELS = { biblio: ['Bibliothèque', 'biblio', mountLibrary], notes: ['Notes', 'notes', mountNotes], historique: ['Historique', 'historique', mountHistory] };
+const MOUNT = { agents: agentsUI.mount, atelier: mountAtelier, assets: mountAssets, jeu: mountGame, carte: mountMap };
+export const MODES = { '': 'Mes réglages Claude', manual: 'Demander à chaque fois', acceptEdits: 'Modifier les fichiers sans demander', auto: 'Automatique (Claude juge)', plan: 'Plan d’abord', bypassPermissions: 'Ne rien demander (risqué)' };
+// Aliases, not versions: Claude Code resolves each one to its latest model.
+export const MODELS = { opus: 'Opus (toujours le dernier)', fable: 'Fable', sonnet: 'Sonnet', haiku: 'Haiku', '': 'Réglage de Claude Code' };
+const THEMES = { clair: 'Clair', sombre: 'Sombre' };
+const applyTheme = () => { document.documentElement.dataset.theme = S.settings.theme; };
+const brand = (cls = '') => h('span.brand', { class: cls }, 'BWO Vibe', h('i', {}, '.'));
+export const select = (options, value, onchange, label) => h('select', { onchange: (e) => onchange(e.target.value), 'aria-label': label }, Object.entries(options).map(([k, v]) => h('option', { value: k, selected: k === value }, v)));
+
+let view = null, panelView = null; // what is mounted: { update?(type, payload), destroy?() }
+const $app = document.getElementById('app');
+const topbar = h('header.topbar'), main = h('main'), aside = h('aside.panel', { hidden: true });
+$app.append(topbar, main, aside);
+const project = () => S.projects.find((p) => p.id === S.current);
+
+let topKey = '';
+function drawTopbar() {
+  // Rebuilt only when needed: a tab replaced under the mouse misses its click.
+  const key = JSON.stringify([S.current, S.panel, S.update.state, S.open.map((id) => { const panes = agentsUI.panesOf(id); return [id, S.projects.find((x) => x.id === id).name, panes.some((x) => x.state === 'working'), panes.filter((x) => x.state === 'waiting').length + (S.reviews[id] ?? 0)]; })]);
+  if (key === topKey) return;
+  topKey = key;
+  const tabs = S.open.map((id) => {
+    const p = S.projects.find((x) => x.id === id);
+    const panes = agentsUI.panesOf(id);
+    const waiting = panes.filter((x) => x.state === 'waiting').length + (S.reviews[id] ?? 0);
+    return h('div.tab', { class: id === S.current ? 'on' : '' },
+      h('button', { onclick: () => go(id) }, cube(id, 22), h('span', {}, p.name), panes.some((x) => x.state === 'working') && h('i.pulse', { title: 'Un agent travaille' }), waiting > 0 && h('b.count', { title: 'En attente de toi' }, String(waiting))),
+      button('', 'x', () => shut(id), 'ghost tiny', { title: `Fermer ${p.name}` }));
+  });
+  fill(topbar, 
+    h('div.tabs', {}, h('div.tab', { class: S.current ? '' : 'on' }, h('button', { onclick: () => go(null) }, icon('home'), h('span', {}, 'Accueil'))), tabs, button('', 'plus', newProject, 'ghost', { title: 'Nouveau projet' })),
+    h('div.drag'),
+    S.update.state === 'prete' && button('Mettre à jour', 'upload', () => call('installUpdate'), 'primary', { title: `Installer la version ${S.update.version} et redémarrer` }),
+    h('button.search', { onclick: palette }, icon('search'), h('span', {}, 'Aller à…'), h('kbd', {}, 'Ctrl K')),
+    S.current && h('div.row.tight', {}, Object.entries(PANELS).map(([k, [label, ic]]) => button(label, ic, () => togglePanel(k), `ghost ${S.panel === k ? 'on' : ''}`.trim(), { title: label }))),
+    button('', 'reglages', settings, 'ghost', { title: 'Réglages' }),
+  );
+}
+
+export function draw() {
+  view?.destroy?.(); view = null;
+  drawTopbar();
+  const p = project();
+  if (!p) { aside.hidden = true; panelView?.destroy?.(); panelView = null; S.panel = null; view = home(); return; }
+  const body = h('div.body');
+  fill(main, h('div.head', {},
+    h('div.head-left', { id: 'head-left' }),
+    h('nav.sections', {}, Object.entries(SECTIONS).map(([k, [label, ic]]) => h('button', { class: S.section === k ? 'on' : '', 'aria-current': S.section === k ? 'page' : null, onclick: () => go(p.id, k) }, icon(ic), h('span', {}, label), k === 'assets' && S.reviews[p.id] > 0 && h('b.count', {}, String(S.reviews[p.id]))))),
+    h('div.head-right', { id: 'head-right' }, agentsUI.headActions(p))), body);
+  view = MOUNT[S.section](body, p) ?? {};
+}
+
+export function go(id, section = S.section) {
+  if (id && !S.open.includes(id)) return openProject(id, section);
+  if (id !== S.current) closePanel();
+  S.current = id; S.section = section;
+  draw();
+}
+
+async function openProject(id, section = 'agents') {
+  const { panes, holder } = await call('openProject', id);
+  S.holders[id] = holder;
+  agentsUI.load(id, panes);
+  S.open.push(id);
+  countReviews(id);
+  go(id, section);
+}
+
+async function shut(id) {
+  const busy = agentsUI.panesOf(id).filter((p) => p.live).length;
+  if (busy && !await confirmBox('Fermer ce projet ?', `${busy} agent(s) ou terminal(aux) vont s’arrêter. Les conversations pourront être reprises.`, 'Fermer')) return;
+  await call('closeProject', id);
+  agentsUI.unload(id);
+  S.open = S.open.filter((x) => x !== id);
+  if (S.current === id) { S.current = S.open.at(-1) ?? null; closePanel(); }
+  draw();
+}
+
+function closePanel() { S.panel = null; aside.hidden = true; panelView?.destroy?.(); panelView = null; }
+function togglePanel(k) {
+  const same = S.panel === k;
+  closePanel();
+  if (!same) {
+    S.panel = k; aside.hidden = false;
+    const body = h('div.panel-body');
+    fill(aside, h('div.row.between', {}, h('h2', {}, PANELS[k][0]), button('', 'x', () => togglePanel(k), 'ghost', { title: 'Fermer le panneau' })), body);
+    panelView = PANELS[k][2](body, project()) ?? {};
+  }
+  drawTopbar();
+}
+
+async function countReviews(id) {
+  const n = (await window.bwo.call('assets', id).catch(() => [])).filter((a) => a.status === 'review').length;
+  if (S.reviews[id] === n) return;
+  S.reviews[id] = n;
+  drawTopbar();
+  const nav = main.querySelector('.sections button:nth-child(3)');
+  if (nav && S.current === id) { nav.querySelector('.count')?.remove(); if (n) nav.append(h('b.count', {}, String(n))); }
+}
+
+// --- Home ---------------------------------------------------------------------------------------
+function home() {
+  const missing = [
+    !S.tools.claude && ['Claude Code', 'Indispensable : ce sont les agents.', 'claude'], !S.tools.studio && ['Roblox Studio', 'Pour tester et publier tes jeux.', 'studio'],
+    !S.tools.rojo && ['Rojo', 'Envoie le code dans Studio.', 'rojo'], !S.tools.blender && ['Blender', 'Pour les modèles 3D et les rendus.', 'blender'], !S.tools.git && ['Git', 'Pour revenir en arrière.', 'git'],
+  ].filter(Boolean);
+  const web = (label, key) => h('button.link', { onclick: () => call('link', key) }, label);
+  fill(main, h('div.home', {},
+    h('div.row.between', {}, brand('big'), h('div.row.links', {}, web('Documentation', 'doc'), web('Nouveautés', 'versions'), web('buildwithorigin.fr', 'site'))),
+    h('div.row.between', {}, h('h2', {}, 'Projets'), h('div.row', {}, button('Ouvrir un dossier', 'folder', addProject), button('Nouveau projet', 'plus', newProject, 'primary'))),
+    missing.length > 0 && h('section.notice', {}, h('h2', {}, 'Il manque des outils'), missing.map(([n, why, key]) => h('div.row.between', {}, h('div', {}, h('strong', {}, n), h('span.muted', {}, ` ${why}`)), button('Installer', 'link', () => call('link', key)))), button('Vérifier à nouveau', 'redo', async () => { S.tools = await call('detectTools'); draw(); })),
+    S.tools.rojo && !S.tools.rojoPlugin && h('section.notice', {}, h('div.row.between', {}, h('div', {}, h('strong', {}, 'Plugin Rojo absent de Studio'), h('span.muted', {}, ' Il reçoit le code dans Studio.')), button('Installer le plugin', 'plus', async () => { S.tools = await call('installRojoPlugin'); toast('Plugin installé. Redémarre Roblox Studio.'); draw(); }))),
+    S.projects.length ? h('div.projects', {}, S.projects.map((p) => h('div.project', { class: p.missing ? 'missing' : '' },
+      h('button.project-main', { onclick: () => (p.missing ? toast('Ce dossier a été déplacé ou supprimé.', true) : go(p.id, 'agents')) }, cube(p.id, 52), h('div', {}, h('strong', {}, p.name), h('small', { title: p.dir }, p.missing ? 'Dossier introuvable' : p.dir))),
+      button('', 'dots', (e) => menu(e.currentTarget, [
+        ['Renommer', 'notes', async () => { const n = await promptBox('Renommer le projet', 'Nouveau nom', p.name); if (n) { await call('renameProject', p.id, n); await refresh(); } }],
+        ['Ouvrir le dossier', 'folder', () => call('revealProject', p.id)], null,
+        ['Retirer de la liste', 'x', async () => { if (await confirmBox('Retirer ce projet ?', 'Il disparaît de BWO Vibe. Le dossier et tous ses fichiers restent sur ton disque.', 'Retirer')) { if (S.open.includes(p.id)) { agentsUI.unload(p.id); S.open = S.open.filter((x) => x !== p.id); } await call('forgetProject', p.id); await refresh(); } }],
+      ]), 'ghost', { title: `Actions pour ${p.name}` }))))
+      : h('div.empty', {}, cube('bwo', 96), h('h2', {}, 'Aucun projet pour l’instant'), h('p.muted', {}, 'Crée un jeu à partir du modèle, ou ouvre le dossier d’un jeu existant.'))));
+  return {};
+}
+async function refresh() { S.projects = await call('projects'); draw(); }
+
+async function newProject() {
+  const name = await promptBox('Nouveau projet', 'Nom du jeu', '', 'Créer');
+  if (!name) return;
+  const p = await call('createProject', name);
+  S.projects = await call('projects');
+  go(p.id, 'agents');
+}
+async function addProject() {
+  const p = await call('addProject');
+  if (!p) return;
+  S.projects = await call('projects');
+  go(p.id, 'agents');
+}
+
+// --- Settings & palette -------------------------------------------------------------------------
+function settings() {
+  return modal((close) => {
+    const s = { ...S.settings };
+    const dir = h('output.path', {}, s.projectsDir);
+    const tool = (name, v) => h('div.row.between', {}, h('span', {}, name), v ? h('small.path', { title: String(v) }, v === true ? 'Installé' : v) : h('small.bad', {}, 'Introuvable'));
+    return [h('h2', {}, 'Réglages'),
+      h('label', {}, 'Dossier des nouveaux projets', h('div.row', {}, dir, button('Changer', 'folder', async () => { const d = await call('pickFolder'); if (d) dir.textContent = s.projectsDir = d; }))),
+      h('label', {}, 'Modèle des nouveaux agents', select(MODELS, s.model, (v) => { s.model = v; })),
+      h('label', {}, 'Permissions des nouveaux agents', select(MODES, s.mode, (v) => { s.mode = v; })),
+      h('label', {}, 'Thème', select(THEMES, s.theme, (v) => { s.theme = v; }, 'Thème')),
+      h('label', {}, 'Taille du texte des terminaux', h('input', { type: 'number', min: '9', max: '24', value: String(s.fontSize), oninput: (e) => { s.fontSize = +e.target.value; } })),
+      h('h3', {}, 'Outils détectés'), tool('Claude Code', S.tools.claude), tool('Rojo', S.tools.rojo), tool('Plugin Rojo', S.tools.rojoPlugin), tool('Roblox Studio', S.tools.studio), tool('Blender', S.tools.blender), tool('Git', S.tools.git),
+      h('h3', {}, 'Version'), h('div.row.between', {}, h('span', {}, `BWO Vibe ${S.version}`), button('Chercher une mise à jour', 'redo', async () => {
+        const u = await call('checkUpdate');
+        toast({ aucune: 'Tu as déjà la dernière version.', telechargement: `La version ${u.version} se télécharge.`, prete: `La version ${u.version} est prête : clique sur « Mettre à jour » en haut.` }[u.state]);
+      })),
+      h('div.row.end', {}, h('div.row', {}, button('Annuler', null, () => close()), button('Enregistrer', null, async () => { S.settings = await call('saveSettings', s); applyTheme(); agentsUI.applyFont(); agentsUI.resetChoices(); for (const m of Object.values(S.atelier ?? {})) m.model = m.mode = undefined; close(); draw(); }, 'primary')))];
+  });
+}
+
+function palette() {
+  if (document.querySelector('dialog.palette')) return;
+  const p = project();
+  const actions = [
+    ...S.projects.filter((x) => !x.missing).map((x) => [`Projet : ${x.name}`, 'folder', () => go(x.id, 'agents')]),
+    ...(p ? Object.entries(SECTIONS).map(([k, [l, ic]]) => [l, ic, () => go(p.id, k)]) : []),
+    ...(p ? Object.entries(PANELS).map(([k, [l, ic]]) => [`Panneau ${l}`, ic, () => S.panel !== k && togglePanel(k)]) : []),
+    ...(p ? Object.entries(S.jobs).map(([k, j]) => [`Créer : ${j.label}`, k, () => { S.tool = k; go(p.id, 'atelier'); }]) : []),
+    ...(p ? Object.entries(S.roles).map(([k, r]) => [`Ajouter un agent ${r.label}`, 'plus', () => agentsUI.add(p.id, { role: k })]) : []),
+    ['Accueil', 'home', () => go(null)], ['Nouveau projet', 'plus', newProject], ['Ouvrir un dossier', 'folder', addProject], ['Réglages', 'reglages', settings], ['Documentation', 'notes', () => call('link', 'doc')],
+  ];
+  modal((close) => {
+    const list = h('div.results', { role: 'listbox' });
+    let hits = [], at = 0;
+    const flat = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const paint = () => { fill(list, ...hits.map((a, i) => h('button', { role: 'option', class: i === at ? 'on' : '', 'aria-selected': String(i === at), onclick: () => { close(); a[2](); } }, icon(a[1]), a[0]))); list.children[at]?.scrollIntoView({ block: 'nearest' }); };
+    const filter = (q) => { hits = actions.filter((a) => flat(q).split(/\s+/).every((w) => flat(a[0]).includes(w))); at = 0; paint(); };
+    filter('');
+    return [h('input', { type: 'text', placeholder: 'Chercher une action, un projet, une page…', 'aria-label': 'Chercher une action', autofocus: true, oninput: (e) => filter(e.target.value), onkeydown: (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % (hits.length || 1); paint(); }
+      if (e.key === 'Enter' && hits[at]) { e.preventDefault(); const a = hits[at]; close(); a[2](); }
+    } }), list];
+  }, 'palette');
+}
+addEventListener('keydown', (e) => { if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); palette(); } }, true);
+
+// --- Events from the main process ----------------------------------------------------------------
+window.bwo.on((type, d) => {
+  if (type === 'data') return agentsUI.onData(d);
+  if (type === 'toast') return toast(d.text, d.bad);
+  if (type === 'goto') return S.open.includes(d.projectId) && go(d.projectId, d.section);
+  if (type === 'pane') { if (S.open.includes(d.projectId)) { agentsUI.onPane(d); drawTopbar(); } }
+  if (type === 'paneGone') { agentsUI.onGone(d); drawTopbar(); }
+  if (type === 'holder') S.holders[d.projectId] = d.holder;
+  if (type === 'update') { S.update = d; drawTopbar(); }
+  if (type === 'files') countReviews(d.projectId);
+  if (d.projectId === S.current) { view?.update?.(type, d); panelView?.update?.(type, d); }
+});
+
+Object.assign(S, await call('init'));
+applyTheme();
+draw();

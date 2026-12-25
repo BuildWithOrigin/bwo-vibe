@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>BWO Vibe</title>
+<link rel="stylesheet" href="bwo://app/node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="bwo://app/node_modules/@fontsource-variable/hanken-grotesk/index.css">
+<link rel="stylesheet" href="bwo://app/node_modules/@fontsource-variable/bricolage-grotesque/index.css">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": {
+  "three": "bwo://app/node_modules/three/build/three.module.js",
+  "three/addons/": "bwo://app/node_modules/three/examples/jsm/",
+  "@xterm/xterm": "bwo://app/node_modules/@xterm/xterm/lib/xterm.mjs",
+  "@xterm/addon-fit": "bwo://app/node_modules/@xterm/addon-fit/lib/addon-fit.mjs"
+} }</script>
+<script type="module" src="app.js"></script>
+</head>
+<body><div id="app"></div><div id="layer"></div><div id="toasts" role="status"></div></body>
+</html>

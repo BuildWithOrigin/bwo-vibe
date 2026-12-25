@@ -1,0 +1,64 @@
+// Local server used by the agents: Claude Code hooks (their state) and the "bwo" MCP tools.
+import http from 'node:http';
+import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+
+const MAX_BODY = 20e6;
+const served = new Map(); // one-time image links for Roblox Studio's uploader
+
+export const serverInfo = { port: 0 };
+export const imageUrl = (file) => {
+  const key = `${randomUUID()}.png`;
+  served.set(key, file);
+  return { url: `http://localhost:${serverInfo.port}/img/${key}`, done: () => served.delete(key) };
+};
+
+const readBody = (req) => new Promise((resolve, reject) => {
+  const chunks = []; let size = 0;
+  req.on('data', (c) => { size += c.length; if (size <= MAX_BODY) chunks.push(c); });
+  req.on('end', () => { try { resolve(size > MAX_BODY ? null : JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch (e) { reject(e); } });
+  req.on('error', reject);
+});
+
+/**
+ * @param findPane  token -> pane | undefined
+ * @param onHook    (pane, eventName, input | null) -> hook output | undefined
+ * @param toolset   [{ name, description, inputSchema, run(pane, args) }]
+ */
+export function startServer(findPane, onHook, toolset) {
+  const server = http.createServer(async (req, res) => {
+    const reply = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(body === undefined ? '' : JSON.stringify(body)); };
+    try {
+      // A web page must not be able to reach this server (DNS rebinding, cross-site requests).
+      if (![`127.0.0.1:${serverInfo.port}`, `localhost:${serverInfo.port}`].includes(req.headers.host) || req.headers.origin) return reply(403);
+      const [, route, key, event] = req.url.split('/');
+      if (route === 'img' && req.method === 'GET' && served.has(key)) {
+        res.writeHead(200, { 'content-type': 'image/png' });
+        return fs.createReadStream(served.get(key)).on('error', () => res.destroy()).pipe(res);
+      }
+      const pane = findPane(key);
+      if (!pane) return reply(404);
+      if (req.method !== 'POST') return reply(405);
+      const body = await readBody(req);
+      if (route === 'hook') return reply(200, (await onHook(pane, event, body)) ?? {});
+      if (route !== 'mcp' || !body) return reply(400);
+      if (body.id === undefined) return reply(202);
+      const ok = (result) => reply(200, { jsonrpc: '2.0', id: body.id, result });
+      if (body.method === 'initialize') return ok({ protocolVersion: body.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'bwo', version: '1' } });
+      if (body.method === 'ping') return ok({});
+      if (body.method === 'tools/list') return ok({ tools: toolset.map(({ run, ...t }) => t) });
+      if (body.method === 'tools/call') {
+        const tool = toolset.find((t) => t.name === body.params?.name);
+        try {
+          if (!tool) throw new Error('Outil inconnu');
+          return ok({ content: [{ type: 'text', text: String(await tool.run(pane, body.params.arguments ?? {})) }] });
+        } catch (e) { return ok({ content: [{ type: 'text', text: e.message }], isError: true }); }
+      }
+      return reply(200, { jsonrpc: '2.0', id: body.id, error: { code: -32601, message: 'Méthode inconnue' } });
+    } catch (e) { if (!res.headersSent) reply(400, { error: e.message }); }
+  });
+  return new Promise((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => { serverInfo.port = server.address().port; resolve(server); });
+  });
+}

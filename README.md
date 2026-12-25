@@ -1,0 +1,39 @@
+# BWO Vibe
+
+L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des jeux Roblox avec plusieurs agents Claude Code.
+
+- **Agents** : une équipe de Claude Code, chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, interfaces, miniatures, testeur).
+- **Atelier et assets** : commande une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, valide-le ou demande de le refaire.
+- **Mon jeu** : relie Roblox Studio, envoie le code avec Rojo, lance un test, lis la console.
+- **Carte, notes, historique** : la structure du jeu, tes documents, et un retour en arrière possible.
+
+**[Télécharger](https://github.com/BuildWithOrigin/bwo-vibe/releases/latest/download/BWO-Vibe-Setup.exe)** · [Documentation](https://vibe.buildwithorigin.fr/docs/installation)
+
+Il faut Windows 10 ou 11 (64 bits) et [Claude Code](https://code.claude.com/docs/en/setup) avec un compte Claude. L'app se met ensuite à jour toute seule.
+
+## Développer
+
+```
+npm install
+npm start
+npm test
+npm run dist    # crée dist/BWO-Vibe-Setup.exe
+```
+
+`src/main` : processus principal. `src/ui` : interface, sans framework. `template` : point de départ des nouveaux jeux.
+
+## Publier une version
+
+```
+npm version patch
+git push --follow-tags
+```
+
+GitHub Actions teste, construit l'installateur et publie la version. Les apps déjà installées la proposent à leur prochaine vérification (au lancement, puis toutes les 4 heures).
+
+## Licence
+
+© Origin. Le code est public pour être consulté ; aucune licence de réutilisation n'est accordée pour l'instant.
+Les bibliothèques et polices incluses gardent leur propre licence.
+
+BWO Vibe est indépendant de Roblox Corporation et d'Anthropic. Roblox et Claude sont des marques de leurs propriétaires.
