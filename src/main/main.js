@@ -10,6 +10,8 @@ import { createAccountDir, accountStatus, signIn, signOut } from './accounts.js'
 import { History } from './history.js';
 import { startServer } from './server.js';
 import { Phones, phoneCommands } from './phone.js';
+import { Teams } from './team.js';
+import { listNotes, readNote, createNote, writeNote } from './notes.js';
 import { picture, gamePicture, savePhoto } from './picture.js';
 import { Push } from './push.js';
 import { nextAccount } from './limit.js';
@@ -39,7 +41,7 @@ const RELAY = process.env.BWO_RELAY ?? 'https://bwo-vibe.bwo-vibe-relay.workers.
 // Window buttons, in the colours of style.css.
 const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, sombre: { color: '#14100d', symbolColor: '#b09f91', height: 44 } };
 
-let win, projects, agents, history, phones, push, awake, newsAfter, leaving = false;
+let win, projects, agents, history, phones, teams, push, awake, newsAfter, leaving = false;
 const limits = new Map(); // Claude account id -> end of its usage limit (ms)
 const drawings = new Map(); // asked of the window: id -> its answer
 const open = new Map(); // project id -> folder watcher
@@ -53,7 +55,7 @@ function showTheme() {
 }
 nativeTheme.on('updated', showTheme); // changed in Windows while the app is open
 
-const emit = (type, payload) => { if (win && !win.isDestroyed()) win.webContents.send('event', type, payload); phones?.forward(type, payload); };
+const emit = (type, payload) => { if (win && !win.isDestroyed()) win.webContents.send('event', type, payload); phones?.forward(type, payload); teams?.forward(type, payload); };
 
 function changed(projectId) { emit('files', { projectId }); }
 
@@ -78,6 +80,7 @@ function watch(project) {
 
 function closeProject(id) {
   agents.pause(id);
+  teams.close(id);
   st.rojoStop(id);
   open.get(id)?.close();
   open.delete(id);
@@ -89,11 +92,6 @@ async function gameStatus(id) {
   const linked = st.studioFor(project, studios);
   return { studios: studios.map((s) => ({ key: st.placeKey(s), name: s.name, mode: s.mode })), linked: linked && { key: st.placeKey(linked), name: linked.name, mode: linked.mode }, place: project.place ?? null, rojo: st.rojoStatus(id), holder: agents.holder(id) };
 }
-
-const noteFile = (id, name) => {
-  if (!/^[^\\/:*?"<>|]+\.md$/.test(name)) throw new Error('Nom de note invalide');
-  return inside(projects.get(id).dir, path.join('notes', name));
-};
 
 /** The window's picture of a 3D model or an effect. */
 function draw(projectId, rel, kind) {
@@ -220,13 +218,14 @@ const api = {
   drawn: (id, data) => { drawings.get(id)?.(data); },
   addProject: async () => { const dir = await api.pickFolder(); return dir && projects.add(dir); },
   renameProject: (id, name) => { name = String(name).trim().slice(0, 80); if (name) projects.update(id, { name }); },
-  forgetProject: (id) => { closeProject(id); projects.forget(id); },
+  forgetProject: (id) => { closeProject(id); teams.leave(id); projects.forget(id); },
   revealProject: (id) => shell.openPath(projects.get(id).dir),
   openProject: (id) => {
     const project = projects.get(id);
     if (!fs.existsSync(project.dir)) throw new Error(`Dossier introuvable : ${project.dir}`);
     if (!open.has(id)) {
       open.set(id, watch(project));
+      teams.open(id);
       history.snapshot(project, 'Ouverture du projet').catch((e) => emit('toast', { text: e.message, bad: true }));
     }
     return { panes: agents.list(id), holder: agents.holder(id) };
@@ -286,6 +285,7 @@ const api = {
     const project = projects.get(id);
     rel = assets.normalize(project, rel);
     await shell.trashItem(inside(project.dir, rel));
+    if (project.team?.files?.includes(rel)) teams.choose(id, 'files', rel, false); // another file of that name was not chosen
     assets.forgetAsset(project, rel);
     changed(id);
   },
@@ -303,9 +303,9 @@ const api = {
     }
     return files.map((f) => api.copyInto(id, f));
   },
-  copyInto: (id, file) => {
+  copyInto: (id, file, known, agent = 'Toi') => {
     const project = projects.get(id);
-    const kind = assets.kindOf(slash(file)) ?? (() => { throw new Error(`Type de fichier non pris en charge : ${path.basename(file)}`); })();
+    const kind = known ?? assets.kindOf(slash(file)) ?? (() => { throw new Error(`Type de fichier non pris en charge : ${path.basename(file)}`); })();
     const folder = { modele: 'modeles', animation: 'animations', son: 'sons', miniature: 'miniatures', icone: 'icones', video: 'videos', interface: 'interfaces', charte: 'charte' }[kind] ?? 'images';
     const { name, ext } = path.parse(file);
     const dir = kind === 'vfx' ? 'src/shared/vfx' : `art/${folder}`;
@@ -322,7 +322,7 @@ const api = {
       fs.mkdirSync(path.dirname(inside(project.dir, rel)), { recursive: true });
       fs.copyFileSync(file, inside(project.dir, rel));
     }
-    assets.register(project, rel, { kind, status: 'validated', agent: 'Toi', fresh: false });
+    assets.register(project, rel, { kind, status: 'validated', agent, fresh: false });
     changed(id);
     return rel;
   },
@@ -347,11 +347,18 @@ const api = {
   snapshot: (id, label) => history.snapshot(projects.get(id), String(label || 'Sauvegarde manuelle').slice(0, 200)),
   restore: (id, sha) => history.restore(projects.get(id), sha),
 
-  notes: (id) => { const dir = path.join(projects.get(id).dir, 'notes'); return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')) : []; },
-  // Windows sees « Idee.md » and « idee.md » as one file: open the existing note, never empty it.
-  createNote: (id, name) => { const known = api.notes(id).find((n) => n.toLowerCase() === name.toLowerCase()); if (!known) api.writeNote(id, name, ''); return known ?? name; },
-  readNote: (id, name) => fs.readFileSync(noteFile(id, name), 'utf8'),
-  writeNote: (id, name, text) => { const f = noteFile(id, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); },
+  notes: (id) => listNotes(projects.get(id)),
+  createNote: (id, name) => createNote(projects.get(id), name),
+  readNote: (id, name) => readNote(projects.get(id), name),
+  writeNote: (id, name, text, before) => writeNote(projects.get(id), name, text, before),
+
+  team: (id) => teams.status(id),
+  shareProject: (id, nickname) => teams.share(id, nickname),
+  joinTeam: (id, code, nickname) => teams.join(id, code, nickname),
+  leaveTeam: (id) => teams.leave(id),
+  chooseShared: (id, what, name, on) => teams.choose(id, what, name, on),
+  fetchShared: (id, from, rel) => teams.fetch(id, from, rel),
+  copyInvitation: (id) => clipboard.writeText(teams.invitation(id)),
 
   game: gameStatus,
   linkPlace: (id, key) => { projects.update(id, { place: key ?? undefined }); return gameStatus(id); },
@@ -418,9 +425,10 @@ else {
       if (tools.git) history.snapshot(project, `${pane.name}${pane.mission ? ` : ${pane.mission}` : ''}`).catch(() => {});
     });
     push = new Push(projects);
+    teams = new Teams({ relay: RELAY, projects, agents, emit, add: (id, file, kind, from) => api.copyInto(id, file, kind, from) });
     phones = new Phones({
       relay: RELAY, agents, push, here: () => !!win?.isFocused() && powerMonitor.getSystemIdleTime() < 60,
-      commands: phoneCommands({ version: app.getVersion(), projects, agents, api, push, gamePicture, savePhoto, picture: (project, a) => picture(project, a, (rel, kind) => draw(project.id, rel, kind)), open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
+      commands: phoneCommands({ version: app.getVersion(), projects, agents, api, push, gamePicture, savePhoto, team: (id) => teams.status(id), picture: (project, a) => picture(project, a, (rel, kind) => draw(project.id, rel, kind)), open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
       onState: (s) => emit('phone', s), onJoin: () => emit('toast', { text: 'Un téléphone est connecté à BWO Vibe.' }),
     });
     await detectTools();
@@ -436,5 +444,5 @@ else {
     watchUpdates((u) => emit('update', u));
   }).catch((e) => { dialog.showErrorBox('BWO Vibe n’a pas pu démarrer', e.stack ?? String(e)); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => { phones?.stop(); agents?.stopAll(); st.stopAll(); });
+  app.on('will-quit', () => { phones?.stop(); teams?.stop(); agents?.stopAll(); st.stopAll(); });
 }

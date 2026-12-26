@@ -1,4 +1,4 @@
-import { h, fill, icon, button, call, toast, confirmBox, promptBox, cube, ago } from './util.js';
+import { h, fill, icon, button, call, toast, confirmBox, promptBox, cube, ago, follow, people, sharedRow, weight } from './util.js';
 import { S, go } from './app.js';
 
 // --- My game: Studio, code sync, tests, publishing ---------------------------------------------------------
@@ -104,35 +104,83 @@ export function mountMap(body, p) {
 
 // --- Notes ------------------------------------------------------------------------------------------------------
 export function mountNotes(el, p) {
-  const area = h('textarea.note', { 'aria-label': 'Contenu de la note', placeholder: 'Écris ici. Tes agents peuvent lire ces notes dans le dossier notes/.' }), tabs = h('div.row');
-  let current = null, timer, disk = '', shown = '';
+  const area = h('textarea.note', { 'aria-label': 'Contenu de la note', placeholder: 'Écris ici. Tes agents peuvent lire ces notes dans le dossier notes/.' }), tabs = h('div.row'), sharing = h('div');
+  let current = null, shown = '';
+  const paintSharing = async () => {
+    const t = await call('team', p.id), name = current, on = t.notes.includes(name);
+    fill(sharing, t.shared && name && button(on ? 'Partagée avec l’équipe' : 'Partager cette note', on ? 'check' : 'equipe', async () => {
+      await text.flush(); await call('chooseShared', p.id, 'notes', name, !on);
+      toast(on ? 'Cette note n’est plus partagée' : 'Note partagée : tes amis la voient et peuvent l’écrire');
+    }, on ? 'ghost' : ''));
+  };
+  const text = follow(area, (now, before) => call('writeNote', p.id, current, now, before));
   // A pending edit is written before anything replaces the text on screen.
-  const flush = async () => { clearTimeout(timer); timer = null; if (current && area.value !== disk) { disk = area.value; await call('writeNote', p.id, current, disk); } };
-  const open = async (name) => { await flush(); current = name; area.value = disk = await call('readNote', p.id, name); area.disabled = false; list(); };
+  const open = async (name) => { await text.flush(); const read = await call('readNote', p.id, name); current = name; text.show(read); area.disabled = false; list(); };
   const list = async () => {
     const names = await call('notes', p.id);
-    if (!names.includes(current)) { current = null; area.value = disk = ''; area.disabled = true; if (names.length) return open(names[0]); }
+    if (!names.includes(current)) { current = null; text.show(''); area.disabled = true; if (names.length) return open(names[0]); }
     shown = names.join('/');
+    paintSharing();
     fill(tabs, ...names.map((n) => button(n.replace(/\.md$/, ''), null, () => open(n), `ghost ${n === current ? 'on' : ''}`.trim())), button('', 'plus', async () => {
       const n = await promptBox('Nouvelle note', 'Titre'); if (!n) return;
       const file = `${n.replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 80)}.md`;
       open(await call('createNote', p.id, file));
     }, 'ghost', { title: 'Nouvelle note' }));
   };
-  area.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(flush, 600); });
-  el.append(tabs, area);
+  el.append(tabs, sharing, area);
   list();
   return {
-    // An agent may rewrite the open note: follow it unless the user is typing.
+    // An agent or a friend may change the open note: follow it unless the user is typing.
     update: async (t) => {
-      if (t !== 'files' || timer) return;
+      if (t === 'team') paintSharing();
+      if (t !== 'files' || text.typing) return;
       const names = await window.bwo.call('notes', p.id).catch(() => null);
-      if (names && !timer && names.join('/') !== shown) await list();
-      if (!current) return;
-      const text = await window.bwo.call('readNote', p.id, current).catch(() => null); if (text === null) return list(); if (!timer && text !== disk && area.value === disk) area.value = disk = text;
+      if (names && !text.typing && names.join('/') !== shown) await list();
+      const name = current;
+      if (!name) return;
+      const read = await window.bwo.call('readNote', p.id, name).catch(() => null);
+      if (read === null) return list();
+      if (name === current && !text.typing && read !== text.kept) text.show(read);
     },
-    destroy: flush,
+    destroy: text.flush,
   };
+}
+
+// --- Team: friends on the same game --------------------------------------------------------------------------------
+export function mountTeam(el, p) {
+  const nickname = (title, yes, known) => promptBox(title, 'Ton nom, tel que tes amis le verront', known ?? '', yes);
+  let shown = '';
+  const load = async () => {
+    const t = await call('team', p.id), key = JSON.stringify(t);
+    if (key === shown) return; // a button replaced under the mouse misses its click
+    shown = key;
+    if (!t.shared) return fill(el, h('p', {}, 'Fais ce jeu à plusieurs : partage les notes, images, vidéos, sons et modèles 3D que tu choisis, et vois ce que font les agents de tes amis.'),
+      h('p.muted', {}, 'Rien ne part sans que tu le choisisses. Tes amis voient le nom, la mission et l’activité de tes agents, sans pouvoir les commander. Tes agents peuvent lire les notes de tes amis : n’invite que des gens de confiance.'),
+      button('Partager ce projet', 'equipe', async () => {
+        const name = await nickname('Partager ce projet', 'Partager', t.nickname);
+        if (!name) return;
+        await call('shareProject', p.id, name); await call('copyInvitation', p.id);
+        toast('Invitation copiée : envoie-la à tes amis.');
+      }, 'primary'),
+      button('J’ai une invitation', 'link', async () => {
+        const code = await promptBox('Rejoindre un ami', 'Invitation reçue', '', 'Continuer');
+        const name = code && await nickname('Rejoindre un ami', 'Rejoindre', t.nickname);
+        if (name) await call('joinTeam', p.id, code, name);
+      }), h('p.muted', {}, `Les notes que tes amis partagent s’ajouteront à celles de « ${p.name} ». Leurs fichiers, seulement si tu les récupères.`));
+    const line = { arret: 'Hors ligne', connexion: 'Connexion…', plein: 'Équipe complète : 5 amis à la fois.', absent: 'Le PC qui partage ce projet ne répond pas : BWO Vibe et le projet doivent y être ouverts. Tes changements partiront à son retour. Si le partage a été arrêté, demande une nouvelle invitation.', pret: t.mates.length ? '' : t.owner ? 'Aucun ami connecté pour l’instant.' : 'Connecté.' }[t.state];
+    fill(el, h('p.muted', { role: 'status', hidden: !line }, line), people(t.mates, (m, f) => (f.percent !== undefined ? h('small', {}, `${f.percent} %`) : button(f.got ? 'Récupérer à nouveau' : 'Récupérer', f.got ? 'check' : 'plus', async () => { if (await call('fetchShared', p.id, m.id, f.path)) toast('Ajouté à tes assets'); }, f.got ? 'ghost' : ''))),
+      h('section.mate', {}, h('h3', {}, 'Tu partages'), !t.notes.length && !t.files.length && h('p.muted', {}, 'Rien pour l’instant.'),
+        t.notes.map((n) => sharedRow(n.replace(/\.md$/, ''), 'notes', 'Note écrite ensemble', button('', 'x', () => call('chooseShared', p.id, 'notes', n, false), 'ghost tiny', { title: `Ne plus partager ${n}` }))),
+        t.files.map((f) => sharedRow(f.path.split('/').pop(), f.kind, weight(f.size), button('', 'x', () => call('chooseShared', p.id, 'files', f.path, false), 'ghost tiny', { title: `Ne plus partager ${f.path}` }))),
+        h('div.row', {}, button('Choisir des fichiers', 'assets', () => { go(p.id, 'assets'); toast('Survole un asset et clique sur l’icône Équipe pour le partager.'); }), h('small', {}, 'Pour une note : panneau Notes.'))),
+      t.owner && h('p.muted', {}, 'Tes amis collent l’invitation dans leur app : panneau Équipe, « J’ai une invitation ». Garde ce projet ouvert pour qu’ils reçoivent les changements.'),
+      h('div.row', {}, t.owner && button('Copier l’invitation', 'link', async () => { await call('copyInvitation', p.id); toast('Invitation copiée'); }, 'primary'),
+        button(t.owner ? 'Arrêter le partage' : 'Quitter l’équipe', 'x', async () => {
+          if (await confirmBox(t.owner ? 'Arrêter le partage ?' : 'Quitter l’équipe ?', t.owner ? 'L’invitation ne marche plus et tes amis ne reçoivent plus rien. Chacun garde ce qu’il a déjà reçu.' : 'Tu gardes ce que tu as déjà reçu. Pour revenir, il te faudra l’invitation.', t.owner ? 'Arrêter' : 'Quitter')) await call('leaveTeam', p.id);
+        })));
+  };
+  load();
+  return { update: (type) => { if (type === 'team') load(); } };
 }
 
 // --- History ----------------------------------------------------------------------------------------------------

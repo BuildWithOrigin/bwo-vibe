@@ -1,7 +1,7 @@
 import { h, fill, icon, button, call, toast, modal, confirmBox, promptBox, menu, cube, ago, fileUrl } from './util.js';
 import * as agentsUI from './agents.js';
 import { mountAssets, mountAtelier, mountLibrary } from './assets.js';
-import { mountGame, mountMap, mountNotes, mountHistory } from './game.js';
+import { mountGame, mountMap, mountNotes, mountTeam, mountHistory } from './game.js';
 import { thumbnail } from './viewer.js';
 import { MODELS } from './models.js';
 import { NEWS } from './news.js';
@@ -9,7 +9,7 @@ import { mountGuide } from './guide.js';
 
 export const S = { projects: [], presets: [], accounts: [], settings: {}, tools: {}, roles: {}, jobs: {}, open: [], current: null, section: 'agents', panel: null, holders: {}, reviews: {}, update: { state: 'aucune' } };
 const SECTIONS = { agents: ['Agents', 'agents'], atelier: ['Atelier', 'atelier'], assets: ['Assets', 'assets'], jeu: ['Mon jeu', 'jeu'], carte: ['Carte', 'carte'] };
-const PANELS = { biblio: ['Bibliothèque', 'biblio', mountLibrary], notes: ['Notes', 'notes', mountNotes], historique: ['Historique', 'historique', mountHistory] };
+const PANELS = { biblio: ['Bibliothèque', 'biblio', mountLibrary], notes: ['Notes', 'notes', mountNotes], equipe: ['Équipe', 'equipe', mountTeam], historique: ['Historique', 'historique', mountHistory] };
 const MOUNT = { agents: agentsUI.mount, atelier: mountAtelier, assets: mountAssets, jeu: mountGame, carte: mountMap };
 export const MODES = { '': 'Mes réglages habituels', manual: 'Demander à chaque fois', acceptEdits: 'Modifier les fichiers sans demander', auto: 'Automatique (l’IA juge)', plan: 'Plan d’abord', bypassPermissions: 'Ne rien demander (risqué)' };
 export { MODELS };

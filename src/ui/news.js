@@ -1,5 +1,10 @@
 // What each version changes, for its users. The newest first; a release without its entry fails the tests.
 export const NEWS = [
+  { version: '0.9.0', items: [
+    'Fais un jeu avec tes amis : dans le panneau Équipe, partage les notes, images, vidéos, sons et modèles 3D que tu choisis, et vois ce que font leurs agents.',
+    'La page du téléphone est réorganisée : ce qui t’attend est en haut, et chaque projet a ses onglets.',
+    'Depuis le téléphone, lis et écris les notes de tes projets, et vois ton équipe.',
+  ] },
   { version: '0.8.1', items: [
     'Ton téléphone te prévient quand un agent a besoin de toi, a terminé ou s’arrête. Active-le en bas de la page du téléphone.',
     'Depuis le téléphone, vois ce que montre Roblox Studio et commande des créations dans l’Atelier, avec tes photos comme modèle.',

@@ -23,6 +23,7 @@ const PATHS = {
   jeu: 'M7 8h10a5 5 0 015 5v1a3.5 3.5 0 01-6.3 2H8.3A3.5 3.5 0 012 14v-1a5 5 0 015-5zM7 11v4M5 13h4M16 12v.01M18 14v.01', carte: 'M9 4L3 6.5v13L9 17l6 3 6-2.5v-13L15 7zM9 4v13M15 7v13',
   notes: 'M6 3h9l4 4v14H6zM9 10h7M9 14h7M9 18h4', historique: 'M4 5v5h5M4.6 10a8 8 0 11-.6 4M12 8v5l3 2', biblio: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', reglages: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
   play: 'M7 4l13 8-13 8z', stop: 'M6 6h12v12H6z', pause: 'M8 5v14M16 5v14', max: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', dots: 'M5 11v2M12 11v2M19 11v2', folder: 'M3 6h6l2 2h10v11H3z', check: 'M5 13l4 4L19 7', redo: 'M20 5v5h-5M19.4 10a8 8 0 10.6 4',
+  retour: 'M15 5l-7 7 7 7', suite: 'M9 5l7 7-7 7', envoyer: 'M12 20V5M6 11l6-6 6 6', equipe: 'M9 5a3.5 3.5 0 100 7 3.5 3.5 0 000-7zM2.5 20a6.5 6.5 0 0113 0M16 5.3a3.5 3.5 0 010 6.4M18 14.5a6.5 6.5 0 013.5 5.5',
   cloche: 'M6 16v-5a6 6 0 0112 0v5l2 2H4zM10 21h4', camera: 'M4 8h4l2-3h4l2 3h4v11H4zM12 10.5a3 3 0 100 6 3 3 0 000-6z', upload: 'M12 16V4M7 9l5-5 5 5M4 20h16', trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14', terminal: 'M4 5l6 6-6 6M12 19h8', broadcast: 'M12 11v.01M8 8a5 5 0 000 7M16 8a5 5 0 010 7M5 5a9 9 0 000 13M19 5a9 9 0 010 13', link: 'M10 14l4-4M9 7l2-2a4 4 0 016 6l-2 2M15 17l-2 2a4 4 0 01-6-6l2-2',
   charte: 'M12 3a9 9 0 100 18c1.5 0 2-1 1.6-2.2-.5-1.5.4-2.8 2-2.8H18a3 3 0 003-3c0-5.5-4-10-9-10zM7.5 12v.01M9.5 7.5v.01M14.5 7.5v.01', miniature: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5', icone: 'M5 4h14v16H5zM12 8l1.3 2.7 3 .4-2.2 2 .6 3-2.7-1.5L9.3 16l.6-3-2.2-2 3-.4z', image: 'M4 4h16v16H4zM4 16l5-5 4 4 3-3 4 4M15 8v.01', modele: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', vfx: 'M12 2v5M12 17v5M2 12h5M17 12h5M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3', interface: 'M3 5h18v14H3zM3 9h18M7 13h6M7 16h4', animation: 'M5 4l9 8-9 8zM17 5v14M20 7v10', son: 'M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 010 6M18.5 6.5a8 8 0 010 11', video: 'M3 6h12v12H3zM15 11l6-4v10l-6-4z',
 };
@@ -97,6 +98,38 @@ export function ago(t) {
   if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
   if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
   return new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+}
+
+export const STATES = { idle: 'Prêt', working: 'Au travail', waiting: 'Attend ta réponse', done: 'Terminé', interrupted: 'Interrompu', error: 'Erreur', exited: 'Arrêté', paused: 'En pause', shell: 'Terminal' };
+
+export const weight = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} Ko` : `${(bytes / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo`);
+/** A shared file, or a note. */
+export const sharedRow = (name, iconName, detail, ...actions) => h('div.mate-agent.mate-file', {}, icon(iconName), h('div', {}, h('strong', {}, name), detail && h('small', {}, detail)), actions);
+
+/** The friends on a project, what their agents do and the files they share. action (mate, file) -> its button */
+export const people = (mates, action = () => null) => mates.map((m) => h('section.mate', {}, h('h3', {}, m.name), !m.panes.length && h('p.muted', {}, 'Aucun agent sur ce projet.'),
+  m.panes.map((p) => h('div.mate-agent', { 'data-state': p.state }, h('i.dot'), h('div', {}, h('strong', {}, p.mission || p.name),
+    h('small', {}, [p.mission && p.name, p.state === 'waiting' ? 'Attend une réponse' : (p.state === 'working' && p.activity) || STATES[p.state]].filter(Boolean).join(' · '))))),
+  m.files.map((f) => sharedRow(f.path.split('/').pop(), f.kind, weight(f.size), action(m, f)))));
+
+/** Saves a text while it is typed, and shows what others change in it. save (text, before) -> the text as kept, their changes included */
+export function follow(area, save) {
+  let kept = '', timer = null;
+  const show = (text) => {
+    const { value, selectionStart, selectionEnd } = area, moved = (at) => (value.slice(0, at) === text.slice(0, at) ? at : Math.max(0, at + text.length - value.length));
+    area.value = text;
+    area.setSelectionRange(moved(selectionStart), moved(selectionEnd));
+    kept = area.value;
+  };
+  const flush = async () => {
+    clearTimeout(timer); timer = null;
+    if (area.value === kept) return;
+    const sent = area.value, before = kept;
+    kept = sent;
+    try { const now = await save(sent, before); if (area.value === sent) show(now); } catch (e) { kept = before; throw e; } // the next try starts from there again
+  };
+  area.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(flush, 600); });
+  return { show, flush, get kept() { return kept; }, get typing() { return timer !== null || area.value !== kept; } };
 }
 
 /** A little isometric block whose colours come from the project id. */

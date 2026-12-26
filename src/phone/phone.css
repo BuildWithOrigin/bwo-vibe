@@ -8,15 +8,17 @@ body { height: var(--seen, 100dvh); background: var(--page); overscroll-behavior
 .scroll { padding: 4px 16px 24px; display: grid; gap: 22px; align-content: start; } .scroll section { display: grid; gap: 8px; } .scroll > textarea { min-height: 110px; resize: none; }
 .game-head { display: flex; align-items: center; gap: 10px; } .game-head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 14px; background: var(--box); border: 1px solid transparent; border-radius: 12px; text-align: left; } .agent > span { flex: 1; min-width: 0; } .agent strong, .agent small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-state=waiting].agent { border-color: var(--wait); } [data-state=working] > .dot { background: var(--accent); animation: pulse 1.8s infinite; } [data-state=waiting] > .dot { background: var(--wait); } [data-state=done] > .dot { background: var(--ok); } [data-state=error] > .dot { background: var(--bad); }
-.pick { display: flex; align-items: center; gap: 12px; padding: 10px 14px; min-height: 56px; background: var(--box); border: 1px solid transparent; border-radius: 12px; } .pick:has(:checked) { border-color: var(--accent); } .pick input { accent-color: var(--accent); width: 20px; height: 20px; margin: 0; } .pick small { display: block; }
+[data-state=waiting].agent, .todo { background: var(--ask); }
 .view { overflow: hidden; flex: 1; min-height: 0; position: relative; background: var(--term); display: flex; } .term { min-width: 0; touch-action: none; } .term .xterm { padding: 4px 0 0 6px; }
 .pane-off { inset: 0; }
 .keys { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px 0; scrollbar-width: none; } .keys .btn { padding: 5px 13px; flex: none; min-width: 44px; }
 .say { display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px; } .say textarea { flex: 1; resize: none; border-radius: 12px; padding: 10px 12px; field-sizing: content; min-height: 44px; max-height: 30vh; }
-.choices:empty { display: none; } .todo { border-color: var(--wait); } .choices { display: grid; gap: 12px; } .choice { display: grid; gap: 6px; color: var(--muted); } .choice select { color: var(--text); min-height: 44px; }
+.choices:empty { display: none; } .choices { display: grid; gap: 12px; } .choice { display: grid; gap: 6px; color: var(--muted); } .choice select { color: var(--text); min-height: 44px; }
 .line { display: grid; gap: 8px; }
 .judge { background: var(--box); border-radius: 14px; padding: 12px; } .judge textarea { resize: none; } .judge .btn { flex: 1; } .shot { display: grid; place-items: center; min-height: 180px; background: var(--deep); border-radius: 10px; overflow: hidden; } .shot img, .shot video { width: 100%; max-height: 70vh; object-fit: contain; } .shot small { padding: 16px; text-align: center; }
-.game-more { display: flex; gap: 8px; } .game-more .btn { flex: 1; } .shots { display: flex; flex-wrap: wrap; gap: 8px; } .shots button { padding: 0; } .shots img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; display: block; }
+.shots { display: flex; flex-wrap: wrap; gap: 8px; } .shots button { padding: 0; } .shots img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; display: block; }
 .file { position: relative; } .file input { position: absolute; inset: 0; opacity: 0; font-size: 0; } .file:focus-within { outline: 2px solid var(--accent); }
+.agent > svg { color: var(--muted); } .scroll h2 { font-size: 18px; }
+.tabbar { display: flex; border-top: 1px solid var(--line); } .tabbar button { flex: 1; min-width: 0; min-height: 58px; display: grid; justify-items: center; align-content: center; gap: 3px; font-size: 12px; color: var(--muted); } .tabbar [aria-current] { color: var(--link); font-weight: 650; }
+.page { flex: 1; min-height: 0; border: 0; border-radius: 0; padding: 4px 16px 16px; background: none; resize: none; outline: none; line-height: 1.55; } .mate-agent { background: var(--box); } .mate h3 { font-size: 16px; color: var(--text); }
 #toasts { left: 12px; right: 12px; bottom: 130px; justify-items: center; }

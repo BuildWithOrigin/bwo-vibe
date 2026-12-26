@@ -1,9 +1,8 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { h, fill, icon, button, call, toast, menu, promptBox, confirmBox } from './util.js';
+import { h, fill, icon, button, call, toast, menu, promptBox, confirmBox, STATES } from './util.js';
 import { S, MODES, MODELS, BY_ROLE, modelOf, maker, accountSelect, select, draw, go, settings } from './app.js';
 
-const STATES = { idle: 'Prêt', working: 'Au travail', waiting: 'Attend ta réponse', done: 'Terminé', interrupted: 'Interrompu', error: 'Erreur', exited: 'Arrêté', paused: 'En pause', shell: 'Terminal' };
 const THEME = { background: '#14110f', foreground: '#eee6de', cursor: '#ff7a1a', cursorAccent: '#14110f', selectionBackground: '#6b3a14', black: '#27201b', brightBlack: '#8a7a6c', red: '#ff7b72', green: '#8fd460', yellow: '#e8c35a', blue: '#79b8ff', magenta: '#d2a8ff', cyan: '#6fd6d0', white: '#eee6de' };
 const store = new Map(); // project id -> { panes: Map(id -> pane), tab, tabs, max, broadcast, seen }
 const terms = new Map(); // pane id -> { term, fit, el }

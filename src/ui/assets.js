@@ -54,13 +54,16 @@ function bigPreview(id, a) {
 }
 
 export function mountAssets(body, p) {
-  let list = [], detail = null, dead = false;
+  let list = [], detail = null, dead = false, shared = null; // shared: the files friends can get, null when alone on the project
   const f = S.filters ??= {};
   const mine = f[p.id] ??= { kind: 'tout', review: false, open: null, q: '' };
   const remarks = (S.remarks ??= {})[p.id] ??= {}; // being typed, by asset
   const left = document.getElementById('head-left');
 
   const load = async () => { const l = await call('assets', p.id); if (dead) return; const same = JSON.stringify(l) === JSON.stringify(list); list = l; if (!same || !body.childElementCount) paint(); };
+  const loadTeam = async () => { const t = await call('team', p.id), now = t.shared ? t.files.map((x) => x.path) : null; if (dead || JSON.stringify(now) === JSON.stringify(shared)) return; shared = now; if (body.childElementCount) paint(true); };
+  const canShare = (a) => shared && !['interface', 'charte'].includes(a.kind);
+  const share = async (a) => { const on = !shared.includes(a.path); await call('chooseShared', p.id, 'files', a.path, on); toast(on ? 'Partagé : tes amis peuvent le récupérer' : 'Tes amis ne peuvent plus le récupérer'); };
   const openAsset = (a) => { mine.open = a?.path ?? null; if (a?.fresh) { call('seenAsset', p.id, a.path); a.fresh = false; } paint(true); };
 
   function paint(force) {
@@ -80,7 +83,7 @@ export function mountAssets(body, p) {
     const cards = h('div.cards', { class: mine.kind === 'miniature' ? 'wide' : '' });
     const search = h('input', { type: 'search', placeholder: 'Chercher', 'aria-label': 'Chercher un asset', value: mine.q, oninput: (e) => { mine.q = e.target.value; clearTimeout(search.t); search.t = setTimeout(paint, 200); } });
     const LIMIT = 300;
-    cards.append(...shown.slice(0, LIMIT).map((x) => card(p.id, x, () => openAsset(x))));
+    cards.append(...shown.slice(0, LIMIT).map((x) => card(p.id, x, () => openAsset(x), canShare(x) && button('', shared.includes(x.path) ? 'check' : 'equipe', () => share(x), `attach shared ${shared.includes(x.path) ? 'on' : ''}`.trim(), { title: shared.includes(x.path) ? 'Ne plus partager' : 'Partager avec l’équipe' }))));
     fill(body, h('div.scroll', {}, h('div.row.between.tools', {}, h('span.muted', {}, `${shown.length} asset${shown.length > 1 ? 's' : ''}${shown.length > LIMIT ? `, les ${LIMIT} plus récents sont affichés` : ''}`),
       h('div.row', {}, search, waiting > 0 && button(`À valider (${waiting})`, 'check', () => { mine.review = !mine.review; paint(); }, mine.review ? 'primary' : ''), button('Importer', 'plus', async () => { const r = await call('importFiles', p.id); if (r.length) toast(`${r.length} fichier(s) ajouté(s)`); }), button('Créer', 'atelier', () => go(p.id, 'atelier'), 'primary'))),
     shown.length ? cards : h('div.empty', {}, icon('assets', 48), h('h2', {}, list.length ? 'Rien ne correspond' : 'Aucun asset pour l’instant'), h('p.muted', {}, list.length ? 'Change de filtre ou de recherche.' : 'Crée-en un dans l’Atelier, ou demande-le à un agent. Tout ce qui est fabriqué arrive ici.'))));
@@ -115,13 +118,14 @@ export function mountAssets(body, p) {
         a.robloxId && button(a.robloxId, 'link', () => { call('copy', a.robloxId); toast('Identifiant copié'); }),
         ['modele', 'animation'].includes(a.kind) && button('Faire importer dans Studio', 'upload', () => agentsUI.add(p.id, { role: 'artiste3d', prompt: `Importe ${a.path} dans la place Roblox Studio de ce projet : charge d’abord la compétence rbx-import-asset avec get_roblox_skill, puis vérifie le résultat avec une capture.` })),
         a.kind === 'interface' && button('Faire coder l’interface', 'agents', () => agentsUI.add(p.id, { role: 'code', prompt: `Code en Luau l’interface de la maquette ${a.path}, à l’identique. Lis la maquette, ses images et, s’il existe, le fichier .md du même nom. Publie ses images avec publish_image (si une image n’est pas validée, demande à l’utilisateur de la valider dans l’onglet Assets ; ne la redessine pas), puis utilise UDim2 en échelle et vérifie le rendu sur téléphone.` })),
+        canShare(a) && button(shared.includes(a.path) ? 'Ne plus partager avec l’équipe' : 'Partager avec l’équipe', 'equipe', () => share(a)),
         button('Exporter', 'link', async () => { if (await call('exportAsset', p.id, a.path)) toast('Fichier exporté'); }), button('Voir dans le dossier', 'folder', () => call('revealAsset', p.id, a.path)),
         button('Supprimer', 'trash', async () => { if (await confirmBox('Supprimer cet asset ?', `${a.path} part à la corbeille de Windows.${a.robloxId ? ' La copie sur Roblox reste en ligne.' : ''}`, 'Supprimer')) { await call('deleteAsset', p.id, a.path); openAsset(null); } }, 'danger')),
         h('section', {}, h('h3', {}, 'Provenance'), h('dl', {}, [['Par', a.agent ?? 'Trouvé dans le projet'], ['Quand', ago(a.createdAt ?? a.mtime)], ['Fichier', a.path], ['Note', a.note]].filter(([, v]) => v).map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])), a.prompt && h('details', {}, h('summary', {}, 'Demande d’origine'), h('p.muted', {}, a.prompt))),
         a.revisions.length > 1 && h('section', {}, h('h3', {}, 'Révisions'), a.revisions.map((r) => h('div.row.between.rev', {}, h('div.row', {}, h('div.rev-pic', { class: `k-${a.kind}` }, picture(p.id, { ...a, path: r.file, mtime: r.at })), h('small', {}, ago(r.at))), r.id === a.current ? h('b.tag.inline.validated', {}, 'Actuelle') : button('Restaurer', 'historique', () => call('restoreRevision', p.id, a.path, r.id))))))));
   }
-  load();
-  return { update: (t) => { if (t === 'files') load(); }, destroy: () => { dead = true; detail?.destroy(); } };
+  load(); loadTeam();
+  return { update: (t) => { if (t === 'files') load(); if (t === 'team') loadTeam(); }, destroy: () => { dead = true; detail?.destroy(); } };
 }
 
 // --- Workshop --------------------------------------------------------------------------------------------

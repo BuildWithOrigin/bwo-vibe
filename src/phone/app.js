@@ -1,10 +1,9 @@
 // The phone's page: the projects of the PC, their agents, and one agent's terminal.
 import { Terminal } from './xterm.mjs';
 import { FitAddon } from './addon-fit.mjs';
-import { h, fill, icon, button, toast, modal, confirmBox, promptBox, cube } from './util.js';
+import { h, fill, icon, button, toast, modal, confirmBox, promptBox, cube, STATES, people, follow } from './util.js';
 import { Link, SECRET, roomOf } from './link.js';
 
-const STATES = { idle: 'Prêt', working: 'Au travail', waiting: 'Attend ta réponse', done: 'Terminé', interrupted: 'Interrompu', error: 'Erreur', exited: 'Arrêté', paused: 'En pause', shell: 'Terminal' };
 const LINES = {
   sans: 'Ouvre BWO Vibe sur ton PC, puis Réglages, Téléphone, et scanne le code avec l’appareil photo.',
   connexion: 'Connexion à ton PC…',
@@ -144,6 +143,7 @@ function receive({ id, value, error, event, payload }) {
   if (event === 'screen' && here && term) { term.reset(); term.write(payload.screen); }
   if (event === 'data' && here) term?.write(payload.data);
   if (event === 'taken' && here) { toast('Le terminal est repris sur le PC.'); go({}, true); }
+  if (event === 'team' && screen.team && payload.projectId === screen.project) reloadTeam?.();
   if (event === 'reviews') {
     const p = S.projects.find((x) => x.id === payload.projectId);
     if (p) { p.reviews = payload.reviews; update(); }
@@ -151,7 +151,7 @@ function receive({ id, value, error, event, payload }) {
   if (event === 'paneGone') {
     const p = S.projects.find((x) => x.id === payload.projectId);
     if (p) p.panes = p.panes.filter((x) => x.id !== payload.paneId);
-    if (here) go({}, true); else update();
+    if (here) go({ project: payload.projectId }, true); else update();
   }
   if (event === 'pane') {
     const p = S.projects.find((x) => x.id === payload.projectId);
@@ -163,38 +163,91 @@ function receive({ id, value, error, event, payload }) {
 }
 
 // --- Screens ---------------------------------------------------------------------------------------
-// screen: {} the projects, { project, add: true } a new agent, { project, make: true } the workshop, { project, game: true } the game, { project, review: true } its creations to judge, { project, pane } an agent. Kept in the history: the phone's own Back works.
-let screen = history.state ?? {}, term = null, fit = null, update = () => {};
+// screen: {} the projects, { project } its agents, { project, notes: true } its notes, { project, note } one of them, { project, team: true } the friends on it, { project, add: true } a new agent, { project, make: true } the workshop, { project, game: true } the game, { project, review: true } its creations to judge, { project, pane } an agent. Kept in the history: the phone's own Back works.
+let screen = history.state ?? {}, term = null, fit = null, update = () => {}, leave = null, reloadTeam = null;
 const paneOf = ({ project, pane }) => S.projects.find((p) => p.id === project)?.panes.find((x) => x.id === pane);
 function go(next, replace = false) { history[replace ? 'replaceState' : 'pushState'](next, ''); screen = next; draw(); }
 addEventListener('popstate', (e) => { screen = e.state ?? {}; draw(); });
-const back = () => button('', 'home', () => go({}, true), 'ghost', { title: 'Retour aux projets' });
+const back = () => { const { project, pane, add, review, note } = screen, up = note ? { project, notes: true } : pane || add || review ? { project } : {}; return button('', 'retour', () => go(up, true), 'ghost', { title: 'Retour' }); };
 
 function draw() {
+  leave?.(); leave = reloadTeam = null;
   if (term) { term.dispose(); term = null; if (link) ask('unwatch').catch(() => {}); }
   update = () => {};
   const line = S.line && h('div.line', { role: 'status' }, LINES[S.line], ACTIONS[S.line] && h('div.row', {}, button('Coller le code', 'link', pasteCode)));
   if (!S.pc) return fill($app, h('header.top', {}, h('div', {}, h('span.brand', {}, 'BWO Vibe', h('i', {}, '.')))), line);
   if (screen.pane && paneOf(screen)) return agent(line, paneOf(screen));
-  const project = screen.add && S.projects.find((p) => p.id === screen.project);
-  if (project) return newAgent(line, project);
-  const seen = (screen.game || screen.make) && S.projects.find((p) => p.id === screen.project);
-  if (seen) return screen.game ? game(line, seen) : workshop(line, seen);
-  const judged = screen.review && S.projects.find((p) => p.id === screen.project);
-  if (judged) return reviews(line, judged);
-  home(line);
+  const project = !screen.pane && S.projects.find((p) => p.id === screen.project);
+  if (!project) return home(line);
+  const show = { add: newAgent, make: workshop, game, review: reviews, notes, note, team };
+  (Object.entries(show).find(([k]) => screen[k])?.[1] ?? projectAgents)(line, project);
 }
+
+const plural = (n, one, many) => n > 0 && `${n} ${n > 1 ? many : one}`;
+const agentRow = (p, x, where) => h('button.agent', { 'data-state': x.state, onclick: () => go({ project: p.id, pane: x.id }) }, h('i.dot'),
+  h('span', {}, h('strong', {}, x.mission || x.name), h('small', {}, [where, x.mission && x.name, ((x.state === 'working' || x.limit) && x.activity) || STATES[x.state]].filter(Boolean).join(' · '))));
+const reviewRow = (p, where) => p.reviews?.length > 0 && h('button.agent.todo', { onclick: () => go({ project: p.id, review: true }) }, icon('assets', 20), h('span', {}, h('strong', {}, plural(p.reviews.length, 'création à valider', 'créations à valider')), where && h('small', {}, where)));
+const calling = (x) => x.state === 'waiting' || x.limit;
 
 function home(line) {
   const list = h('div.scroll'), bell = S.push && notices();
   fill($app, h('header.top', {}, h('div', {}, h('span.brand', {}, 'BWO Vibe', h('i', {}, '.')), h('small', {}, S.pc)), S.models && button('Projet', 'plus', newProject, '', { 'aria-label': 'Nouveau projet' })), line, list);
-  (update = () => fill(list, S.projects.map((p) => h('section', {},
-    h('div.game-head', {}, cube(p.id, 32), h('h2', {}, p.name), button('Agent', 'plus', () => go({ project: p.id, add: true }), '', { 'aria-label': `Ajouter un agent à ${p.name}` })),
-    S.jobs && h('div.game-more', {}, button('Atelier', 'atelier', () => go({ project: p.id, make: true })), button('Voir le jeu', 'jeu', () => go({ project: p.id, game: true }))),
-    p.reviews?.length > 0 && h('button.agent.todo', { onclick: () => go({ project: p.id, review: true }) }, icon('assets', 20), h('span', {}, h('strong', {}, `${p.reviews.length} création${p.reviews.length > 1 ? 's' : ''} à valider`))),
-    p.panes.map((x) => h('button.agent', { 'data-state': x.state, onclick: () => go({ project: p.id, pane: x.id }) }, h('i.dot'),
-      h('span', {}, h('strong', {}, x.mission || x.name), h('small', {}, [x.mission && x.name, ((x.state === 'working' || x.limit) && x.activity) || STATES[x.state]].filter(Boolean).join(' · '))))))),
-    !S.projects.length && h('p.muted', {}, S.models ? 'Aucun projet. Crée ton premier jeu avec le bouton Projet.' : 'Aucun projet. Crée ton jeu sur le PC, il apparaîtra ici.'), bell))();
+  (update = () => {
+    const todo = S.projects.flatMap((p) => [...p.panes.filter(calling).map((x) => agentRow(p, x, p.name)), reviewRow(p, p.name)]).filter(Boolean);
+    fill(list, todo.length > 0 && h('section', {}, h('h2', {}, 'En attente de toi'), todo),
+      S.projects.length > 0 && h('section', {}, h('h2', {}, 'Projets'), S.projects.map((p) => h('button.agent', { onclick: () => go({ project: p.id }) }, cube(p.id, 36), h('span', {}, h('strong', {}, p.name),
+        h('small', {}, [plural(p.panes.length, 'agent', 'agents') || 'Aucun agent', plural(p.panes.filter((x) => x.state === 'working').length, 'au travail', 'au travail')].filter(Boolean).join(' · '))), icon('suite')))),
+      !S.projects.length && h('p.muted', {}, S.models ? 'Aucun projet. Crée ton premier jeu avec le bouton Projet.' : 'Aucun projet. Crée ton jeu sur le PC, il apparaîtra ici.'), bell);
+  })();
+}
+
+/** The sections of a project, at the thumb. What an older app on the PC cannot do is left out. */
+function tabs(project) {
+  const all = [['agents', 'Agents', 'agents'], S.jobs && ['make', 'Atelier', 'atelier'], S.jobs && ['game', 'Jeu', 'jeu'], S.notes && ['notes', 'Notes', 'notes'], S.notes && ['team', 'Équipe', 'equipe']].filter(Boolean);
+  const on = all.find(([k]) => screen[k])?.[0] ?? 'agents';
+  return all.length > 1 && h('nav.tabbar', {}, all.map(([k, label, ic]) => h('button', { 'aria-current': k === on ? 'page' : null, onclick: () => go(k === 'agents' ? { project: project.id } : { project: project.id, [k]: true }, true) }, icon(ic, 22), label)));
+}
+function projectAgents(line, project) {
+  const list = h('div.scroll');
+  fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, project.name), h('small', {}, 'Agents')), button('Agent', 'plus', () => go({ project: project.id, add: true }), '', { 'aria-label': `Ajouter un agent à ${project.name}` })), line, list, tabs(project));
+  (update = () => fill(list, h('section', {}, reviewRow(project), [...project.panes].sort((a, b) => !!calling(b) - !!calling(a)).map((x) => agentRow(project, x))),
+    !project.panes.length && h('p.muted', {}, 'Aucun agent pour l’instant. Lance le premier avec le bouton Agent.')))();
+}
+
+// --- Notes and team --------------------------------------------------------------------------------
+const drafts = {}; // what the PC has not received yet: { text, before }
+function notes(line, project) {
+  const list = h('div.scroll', {}, h('p.muted', {}, 'Chargement…'));
+  const open = (name) => go({ project: project.id, note: name });
+  fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, 'Notes'), h('small', {}, project.name)), button('Note', 'plus', async () => {
+    const name = await promptBox('Nouvelle note', 'Titre', '', 'Créer');
+    if (name) try { open(await call('createNote', project.id, `${name.replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 80)}.md`)); } catch { /* shown */ }
+  }, '', { 'aria-label': 'Nouvelle note' })), line, list, tabs(project));
+  if (!S.line) ask('notes', project.id).then((names) => fill(list, h('section', {}, names.map((n) => h('button.agent', { onclick: () => open(n) }, icon('notes', 20), h('span', {}, h('strong', {}, n.replace(/\.md$/, ''))), icon('suite')))), !names.length && h('p.muted', {}, 'Aucune note pour l’instant.')), (e) => fill(list, h('p.muted', {}, e.message)));
+}
+function note(line, project) {
+  const name = screen.note, key = `${project.id} ${name}`, area = h('textarea.page', { 'aria-label': 'Contenu de la note', placeholder: 'Écris ici. Tes agents peuvent lire cette note.', disabled: true }), state = h('small', {}, project.name);
+  const text = follow(area, async (now, before) => {
+    try { const kept = await ask('writeNote', project.id, name, now, before); if (area.value === now) { delete drafts[key]; state.textContent = 'Enregistré'; } return kept; } catch (e) { state.textContent = 'Pas encore enregistré'; throw e; }
+  });
+  area.addEventListener('input', () => { drafts[key] = { text: area.value, before: text.kept }; state.textContent = 'Enregistrement…'; });
+  fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, name.replace(/\.md$/, '')), state)), line, area);
+  leave = () => { text.flush().catch(() => {}); };
+  const draft = drafts[key];
+  if (draft) { text.show(draft.before); area.value = draft.text; area.disabled = false; if (!S.line) leave(); } else if (!S.line) ask('note', project.id, name).then((read) => { text.show(read); area.disabled = false; }, (e) => toast(e.message, true));
+}
+function team(line, project) {
+  const list = h('div.scroll', {}, h('p.muted', {}, 'Chargement…'));
+  fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, 'Équipe'), h('small', {}, project.name))), line, list, tabs(project));
+  if (S.line) return;
+  reloadTeam = async () => {
+    try {
+      const t = await ask('team', project.id);
+      const why = !t.shared ? 'Ce projet n’est pas partagé. Sur ton PC, ouvre le panneau Équipe pour inviter tes amis ou rejoindre le leur.' : t.state === 'arret' ? 'Ouvre ce projet sur ton PC pour retrouver ton équipe.' : t.state === 'absent' ? 'Le PC qui partage ce projet ne répond pas.' : t.state === 'plein' ? 'L’équipe est complète.' : t.state === 'connexion' ? 'Connexion…' : !t.mates.length && 'Aucun ami connecté pour l’instant.';
+      fill(list, why && h('p.muted', {}, why), people(t.mates));
+    } catch (e) { fill(list, h('p.muted', {}, e.message)); }
+  };
+  reloadTeam();
 }
 
 async function newProject() {
@@ -289,7 +342,7 @@ function workshop(line, project) {
     } },
     choice(Object.entries(S.jobs).map(([k, j]) => [k, j.label]), order.kind, (v) => { order.kind = v; update(); }, 'Que veux-tu créer ?'),
     h('textarea', { rows: 4, placeholder: 'Décris ce que tu veux', 'aria-label': 'Description', oninput: (e) => { order.text = e.target.value; } }, order.text),
-    shots, add, choices, send));
+    shots, add, choices, send), tabs(project));
   (update = () => {
     fill(shots, order.photos.map((src, i) => h('button', { type: 'button', 'aria-label': `Retirer la photo ${i + 1}`, onclick: () => { order.photos.splice(i, 1); update(); } }, h('img', { src, alt: '' }))));
     shots.hidden = !order.photos.length; add.hidden = order.photos.length >= PHOTOS;
@@ -306,7 +359,7 @@ function game(line, project) {
     try { fill(box, h('img', { src: await ask('game', project.id), alt: `${project.name} dans Roblox Studio` })); } catch (e) { fill(box, h('small', {}, e.message)); }
     again.disabled = false;
   };
-  fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, 'Le jeu'), h('small', {}, project.name))), line, h('div.scroll', {}, box, again, h('p.muted', {}, 'C’est l’image de Roblox Studio sur ton PC. Sa fenêtre doit être ouverte et visible.')));
+  fill($app, h('header.top', {}, back(), h('div', {}, h('strong', {}, 'Le jeu'), h('small', {}, project.name))), line, h('div.scroll', {}, box, again, h('p.muted', {}, 'C’est l’image de Roblox Studio sur ton PC. Sa fenêtre doit être ouverte et visible.')), tabs(project));
   if (!S.line) look();
 }
 
@@ -322,8 +375,8 @@ function newAgent(line, project) {
         enter(project, pane);
       } catch { send.disabled = false; }
     } },
-      h('textarea', { rows: 4, value: draft.text, placeholder: 'Que doit-il faire ?', 'aria-label': 'Mission de l’agent', oninput: (e) => { draft.text = e.target.value; } }, draft.text), choices, send,
-      h('section', {}, Object.entries(S.roles).map(([k, r]) => h('label.pick', {}, h('input', { type: 'radio', name: 'role', checked: draft.role === k, onchange: () => { draft.role = k; update(); } }), h('span', {}, r.label, h('small', {}, r.hint)))))));
+      choice(Object.entries(S.roles).map(([k, r]) => [k, `${r.label} : ${r.hint}`]), draft.role, (v) => { draft.role = v; update(); }, 'Rôle'),
+      h('textarea', { rows: 4, placeholder: 'Que doit-il faire ?', 'aria-label': 'Mission de l’agent', oninput: (e) => { draft.text = e.target.value; } }, draft.text), choices, send));
   (update = () => fill(choices, ...engine(draft, draft.role)))();
 }
 
@@ -333,7 +386,7 @@ function agent(line, first) {
   const title = h('div'), view = h('div.view'), offer = h('div.line', { hidden: true });
   const input = h('textarea', { rows: 1, 'aria-label': 'Message pour l’agent' });
   const close = button('', 'trash', async () => { if (await confirmBox(`Fermer ${now().name} ?`, 'Son travail en cours s’arrête et sa conversation ne sera plus proposée.', 'Fermer')) call('close', projectId, id).catch(() => {}); }, 'ghost', { title: 'Fermer cet agent' });
-  const send = button('', 'upload', async () => {
+  const send = button('', 'envoyer', async () => {
     if (!input.value.trim()) return;
     send.disabled = true;
     try {
