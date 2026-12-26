@@ -25,6 +25,7 @@ import { inside, slash } from './store.js';
 import { readMap } from './map.js';
 import * as assets from './assets.js';
 import * as st from './studio.js';
+import { Sync } from './sync.js';
 import { update, watchUpdates, checkUpdate, assertInstaller, installUpdate } from './updates.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'bwo', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
@@ -32,7 +33,7 @@ app.setAppUserModelId('fr.bwo.vibe');
 
 const LINKS = {
   codex: 'https://learn.chatgpt.com/docs/codex/cli',
-  claude: 'https://code.claude.com/docs/en/setup', rojo: 'https://rojo.space/docs/v7/getting-started/installation/', blender: 'https://www.blender.org/download/',
+  claude: 'https://code.claude.com/docs/en/setup', blender: 'https://www.blender.org/download/',
   doc: 'https://vibe.buildwithorigin.fr/docs/installation', site: 'https://www.buildwithorigin.fr', versions: 'https://github.com/BuildWithOrigin/bwo-vibe/releases',
   studio: 'https://create.roblox.com/', git: 'https://git-scm.com/download/win', creator: 'https://create.roblox.com/dashboard/creations', mcp: 'https://create.roblox.com/docs/studio/mcp',
 };
@@ -42,7 +43,7 @@ const RELAY = process.env.BWO_RELAY ?? 'https://bwo-vibe.bwo-vibe-relay.workers.
 // Window buttons, in the colours of style.css.
 const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, sombre: { color: '#14100d', symbolColor: '#b09f91', height: 44 } };
 
-let win, projects, agents, history, phones, teams, profile, signedIn, push, awake, newsAfter, leaving = false;
+let win, projects, agents, history, phones, teams, sync, profile, signedIn, push, awake, newsAfter, leaving = false;
 const limits = new Map(); // Claude account id -> end of its usage limit (ms)
 const drawings = new Map(); // asked of the window: id -> its answer
 const open = new Map(); // project id -> folder watcher
@@ -89,7 +90,7 @@ function watch(project) {
 function closeProject(id) {
   agents.pause(id);
   teams.close(id);
-  st.rojoStop(id);
+  sync.stop(id);
   open.get(id)?.close();
   open.delete(id);
 }
@@ -98,7 +99,7 @@ async function gameStatus(id) {
   const project = projects.get(id);
   const studios = await st.listStudios();
   const linked = await st.findStudio(project, studios);
-  return { studios: studios.map((s) => ({ key: st.placeKey(s), name: s.name, mode: s.mode })), linked: linked && { key: st.placeKey(linked), name: linked.name, mode: linked.mode }, place: project.place ?? null, rojo: st.rojoStatus(id), holder: agents.holder(id) };
+  return { studios: studios.map((s) => ({ key: st.placeKey(s), name: s.name, mode: s.mode })), linked: linked && { key: st.placeKey(linked), name: linked.name, mode: linked.mode }, place: project.place ?? null, sync: sync.status(id), holder: agents.holder(id) };
 }
 
 /** The window's picture of a 3D model or an effect. */
@@ -129,7 +130,7 @@ async function onLimit(pane) {
 
 // The makers' own installers put them where tools.js looks, and Claude Code then keeps itself up to date.
 const OFFICIAL = { claude: 'irm https://claude.ai/install.ps1 | iex', codex: 'irm https://chatgpt.com/codex/install.ps1 | iex' };
-const WINGET = { rojo: 'Rojo.Rojo', blender: 'BlenderFoundation.Blender', studio: 'Roblox.RobloxStudio', git: 'Git.Git' };
+const WINGET = { blender: 'BlenderFoundation.Blender', studio: 'Roblox.RobloxStudio', git: 'Git.Git' };
 /** Installs a tool in a window the user can follow, then looks for it. Without winget (old Windows 10), its web page opens instead. */
 async function installTool(key) {
   let command = Object.hasOwn(OFFICIAL, key) && OFFICIAL[key];
@@ -254,6 +255,7 @@ const api = {
     if (!open.has(id)) {
       open.set(id, watch(project));
       teams.open(id);
+      if (project.sync) sync.start(project).catch((e) => emit('toast', { text: e.message, bad: true }));
       history.snapshot(project, 'Ouverture du projet').catch((e) => emit('toast', { text: e.message, bad: true }));
     }
     return { panes: agents.list(id), holder: agents.holder(id) };
@@ -392,11 +394,17 @@ const api = {
 
   game: gameStatus,
   linkPlace: (id, key) => { projects.update(id, { place: key ?? undefined }); return gameStatus(id); },
-  openPlace: async (id) => { const file = await st.placeFile(projects.get(id)); await openWindow(file); return path.basename(file); },
-  rojoStart: (id) => { st.rojoStart(projects.get(id), () => emit('game', { projectId: id })); },
-  rojoStop: (id) => st.rojoStop(id),
+  openPlace: async (id) => {
+    const project = projects.get(id), file = st.placeFile(project);
+    if (fs.statSync(file).size < 100) await api.syncStart(id); // just made, and empty: the code comes from the sync
+    await openWindow(file);
+    return path.basename(file);
+  },
+  // Remembered: the sync starts again with the project, until the user stops it.
+  syncStart: async (id) => { await sync.start(projects.get(id)); projects.update(id, { sync: true }); },
+  syncStop: (id) => { projects.update(id, { sync: undefined }); sync.stop(id); },
+  syncAccept: (id) => sync.accept(id),
   installTool,
-  installRojoPlugin: async () => { await run(tools.rojo, ['plugin', 'install'], { windowsHide: true }); return detectTools(); },
   play: async (id, start) => {
     const holder = agents.holder(id);
     if (holder) throw new Error(`Studio est occupé par l’agent « ${holder.name} ».`);
@@ -466,6 +474,7 @@ else {
       commands: phoneCommands({ version: app.getVersion(), projects, agents, api, push, gamePicture, savePhoto, team: (id) => teams.status(id), picture: (project, a) => picture(project, a, (rel, kind) => draw(project.id, rel, kind)), open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
       onState: (s) => emit('phone', s), onJoin: () => emit('toast', { text: 'Un téléphone est connecté à BWO Vibe.' }),
     });
+    sync = new Sync({ remember: (id, patch) => projects.update(id, patch), changed: (projectId) => emit('game', { projectId }) });
     await detectTools();
     await startServer(agents.byToken, (pane, event, input) => agents.hook(pane, event, input), makeToolset({ projects, agents, changed, attention, openWindow }),
       (code) => profile.finish(code).then(() => { win?.show(); win?.focus(); }));
@@ -483,5 +492,5 @@ else {
     watchUpdates((u) => emit('update', u));
   }).catch((e) => { dialog.showErrorBox('BWO Vibe n’a pas pu démarrer', e.stack ?? String(e)); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => { profile?.stop(); phones?.stop(); teams?.stop(); agents?.stopAll(); st.stopAll(); });
+  app.on('will-quit', () => { profile?.stop(); phones?.stop(); teams?.stop(); agents?.stopAll(); sync?.close(); st.studio.stop(); });
 }

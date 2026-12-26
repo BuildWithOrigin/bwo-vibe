@@ -199,7 +199,7 @@ function home() {
   const models = [S.settings.model, S.settings.visualModel]; // each maker's tool is asked for only when it is needed
   const missing = [
     !S.tools.claude && models.some((m) => m !== 'chatgpt') && ['Claude Code', 'Pour les agents Claude : code et 3D.', 'claude'], !S.tools.codex && models.includes('chatgpt') && ['Codex', 'Pour les agents ChatGPT : images, interfaces et charte graphique.', 'codex'], !S.tools.studio && ['Roblox Studio', 'Pour tester et publier tes jeux.', 'studio'],
-    !S.tools.rojo && ['Rojo', 'Envoie le code dans Studio.', 'rojo'], !S.tools.blender && ['Blender', 'Pour les modèles 3D et les rendus.', 'blender'], !S.tools.git && ['Git', 'Pour revenir en arrière.', 'git'],
+    !S.tools.blender && ['Blender', 'Pour les modèles 3D et les rendus.', 'blender'], !S.tools.git && ['Git', 'Pour revenir en arrière.', 'git'],
   ].filter(Boolean);
   const web = (label, key) => h('button.link', { onclick: () => call('link', key) }, label);
   fill(main, h('div.home', {},
@@ -207,7 +207,6 @@ function home() {
     S.profile.invitations.length > 0 && h('section.notice', {}, S.profile.invitations.map(invitation)),
     h('div.row.between', {}, h('h2', {}, 'Projets'), h('div.row', {}, button('Ouvrir un dossier', 'folder', addProject), button('Nouveau projet', 'plus', newProject, 'primary'))),
     missing.length > 0 && h('section.notice', {}, h('h2', {}, 'Il manque des outils'), missing.map(([n, why, key]) => h('div.row.between', {}, h('div', {}, h('strong', {}, n), h('span.muted', {}, ` ${why}`)), button('Installer', 'upload', async (e) => { const b = e.currentTarget; b.disabled = true; try { S.tools = await call('installTool', key); draw(); } finally { b.disabled = false; } }))), button('Vérifier à nouveau', 'redo', async () => { S.tools = await call('detectTools'); draw(); })),
-    S.tools.rojo && !S.tools.rojoPlugin && h('section.notice', {}, h('div.row.between', {}, h('div', {}, h('strong', {}, 'Plugin Rojo absent de Studio'), h('span.muted', {}, ' Il reçoit le code dans Studio.')), button('Installer le plugin', 'plus', async () => { S.tools = await call('installRojoPlugin'); toast('Plugin installé. Redémarre Roblox Studio.'); draw(); }))),
     S.projects.length ? h('div.projects', {}, S.projects.map((p) => h('div.project', { class: p.missing ? 'missing' : '' },
       h('button.project-main', { onclick: () => (p.missing ? toast('Ce dossier a été déplacé ou supprimé.', true) : go(p.id, 'agents')) }, cube(p.id, 52), h('div', {}, h('strong', {}, p.name), h('small', { title: p.dir }, p.missing ? 'Dossier introuvable' : p.dir))),
       button('', 'dots', (e) => menu(e.currentTarget, [
@@ -315,7 +314,7 @@ function settings() {
       h('label', {}, 'Permissions des nouveaux agents', select(MODES, s.mode, (v) => { s.mode = v; })),
       h('label', {}, 'Thème', select(THEMES, s.theme, (v) => { s.theme = v; }, 'Thème')),
       h('label', {}, 'Taille du texte des terminaux', h('input', { type: 'number', min: '9', max: '24', value: String(s.fontSize), oninput: (e) => { s.fontSize = +e.target.value; } })),
-      h('h3', {}, 'Outils détectés'), tool('Claude Code', S.tools.claude), tool('Codex (ChatGPT)', S.tools.codex, 'codex'), tool('Rojo', S.tools.rojo), tool('Plugin Rojo', S.tools.rojoPlugin), tool('Roblox Studio', S.tools.studio), tool('Blender', S.tools.blender), tool('Git', S.tools.git),
+      h('h3', {}, 'Outils détectés'), tool('Claude Code', S.tools.claude), tool('Codex (ChatGPT)', S.tools.codex, 'codex'), tool('Roblox Studio', S.tools.studio), tool('Blender', S.tools.blender), tool('Git', S.tools.git),
       h('h3', {}, 'Version'), h('div.row.between', {}, h('span', {}, `BWO Vibe ${S.version}`), button('Chercher une mise à jour', 'redo', async () => {
         const u = await call('checkUpdate');
         toast({ aucune: 'Tu as déjà la dernière version.', telechargement: `La version ${u.version} se télécharge : clique sur « Mettre à jour » en haut.`, prete: `La version ${u.version} est prête : clique sur « Mettre à jour » en haut.` }[u.state]);

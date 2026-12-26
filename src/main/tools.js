@@ -9,7 +9,6 @@ import { approveHooks } from './codex.js';
 export const run = promisify(execFile);
 const LOCAL = process.env.LOCALAPPDATA ?? '';
 export const STUDIO_MCP = path.join(LOCAL, 'Roblox', 'mcp.bat');
-const PLUGINS = path.join(LOCAL, 'Roblox', 'Plugins');
 
 /** Programs of that name on PATH. Not where.exe: its output garbles accented folders. */
 const where = (name) => process.env.PATH.replaceAll('"', '').split(';').filter(Boolean).flatMap((d) => ['.exe', '.cmd', ''].map((ext) => path.join(d, name + ext))).filter((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile());
@@ -45,8 +44,6 @@ function findBlender() {
   } catch { return null; }
 }
 
-const rojoPlugin = () => { try { return fs.readdirSync(PLUGINS).some((f) => /rojo/i.test(f)); } catch { return false; } };
-
 export let tools = {};
 /** Folders added to PATH by an installer while the app was running. */
 async function refreshPath() {
@@ -59,11 +56,11 @@ async function refreshPath() {
 
 export async function detectTools(again = false) {
   if (again) await refreshPath();
-  const [claude, codex, rojo, git] = await Promise.all([findClaude(), findCodex(), where('rojo'), where('git')]);
+  const [claude, codex, git] = await Promise.all([findClaude(), findCodex(), where('git')]);
   await approveHooks(codex);
   tools = {
-    claude, codex, git: git.find((p) => /\.exe$/i.test(p)) ?? null, rojo: rojo.find((p) => /\.exe$/i.test(p)) ?? null,
-    rojoPlugin: rojoPlugin(), blender: findBlender(), studio: fs.existsSync(STUDIO_MCP) ? STUDIO_MCP : null,
+    claude, codex, git: git.find((p) => /\.exe$/i.test(p)) ?? null,
+    blender: findBlender(), studio: fs.existsSync(STUDIO_MCP) ? STUDIO_MCP : null,
   };
   return tools;
 }

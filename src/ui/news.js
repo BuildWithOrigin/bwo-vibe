@@ -4,6 +4,7 @@ export const NEWS = [
     'BWO Vibe a des comptes : connecte-toi avec Discord, ton pseudo et ta photo suivent.',
     'Les équipes passent par les comptes : invite un ami avec son pseudo Discord, il accepte depuis son accueil, et tu peux le retirer quand tu veux. Une équipe créée avec un code est à refaire ; ce que tu partageais reste choisi.',
     'Roblox Studio a sa file d’attente : dans un même projet, les agents y passent chacun leur tour, et celui qui attend est prévenu quand Studio est à lui.',
+    'Le code arrive dans Studio en direct, sans rien installer : la synchro est dans l’app et remplace Rojo. Tes projets Rojo marchent tels quels.',
     'Chaque projet a sa propre fenêtre Studio : un agent ouvre celle de son projet s’il en a besoin, sans gêner les autres.',
   ] },
   { version: '0.9.0', items: [

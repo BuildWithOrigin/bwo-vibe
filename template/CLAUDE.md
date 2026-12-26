@@ -1,6 +1,6 @@
 # __NAME__
 
-Jeu Roblox synchronisé avec Roblox Studio par Rojo (`default.project.json`).
+Jeu Roblox. BWO Vibe envoie ces fichiers dans Roblox Studio selon `default.project.json` (format Rojo).
 
 - `src/server/` → ServerScriptService.Server : logique du jeu. `init.server.luau` charge chaque module du dossier et appelle son `start()`.
 - `src/client/` → StarterPlayerScripts.Client : interface et contrôles. Même principe avec `init.client.luau`.

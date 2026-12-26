@@ -14,7 +14,7 @@ export function mountGame(body, p) {
     const key = JSON.stringify(g) + log;
     if (!g || key === shown) return;
     shown = key;
-    const on = g.rojo.state === 'on', playing = g.linked?.mode === 'Play';
+    const playing = g.linked?.mode === 'Play';
     const others = g.studios.filter((s) => s.key !== g.linked?.key);
     fill(root, 
       h('section.box', {}, h('div.row.between', {}, h('h2', {}, h('i.dot', { class: g.linked ? 'ok' : '' }), 'Roblox Studio'), h('div.row', {}, button('Ouvrir dans Studio', 'jeu', act(async () => {
@@ -27,12 +27,23 @@ export function mountGame(body, p) {
         !g.linked && !g.studios.length && S.tools.studio && h('p.muted', {}, 'Studio est ouvert mais invisible ici ? Active « Enable Studio as MCP server » dans Assistant › … › Manage MCP Servers. ', h('button.link', { onclick: () => call('link', 'mcp') }, 'Voir l’aide de Roblox')),
         others.length > 0 && h('div.list', {}, h('small.muted', {}, 'Autres places ouvertes'), others.map((s) => h('div.row.between', {}, h('span', {}, s.name), button('Relier à ce projet', 'link', act(async () => { if (await confirmBox('Relier cette place ?', `Les agents de « ${p.name} » pourront modifier « ${s.name} ».`, 'Relier', false)) await call('linkPlace', p.id, s.key); }))))),
         g.place && button('Ne plus relier de place', 'x', act(() => call('linkPlace', p.id, null)), 'ghost'), g.holder && button(`Libérer Studio (${g.holder.name})`, 'x', act(() => call('freeStudio', p.id)), 'ghost')),
-      h('section.box', {}, h('div.row.between', {}, h('h2', {}, h('i.dot', { class: on ? 'ok' : '' }), 'Code vers Studio'), on || g.rojo.state === 'starting' ? button('Arrêter', 'stop', act(() => call('rojoStop', p.id))) : button('Démarrer la synchro', 'play', act(() => call('rojoStart', p.id)), 'primary', { disabled: !S.tools.rojo })),
-        on ? h('p', {}, 'La synchro tourne sur le port ', h('strong', {}, String(g.rojo.port)), '. Dans Studio : onglet Plugins › Rojo, port ', String(g.rojo.port), ', puis Connect.') : h('p.muted', {}, S.tools.rojo ? 'Envoie en continu les fichiers du projet dans la place ouverte, grâce à Rojo.' : 'Rojo n’est pas installé.'),
-        g.rojo.state === 'error' && h('pre.bad', {}, g.rojo.log || 'Rojo s’est arrêté.')),
+      codeBox(),
       h('section.box', {}, h('h2', {}, 'Tester'), h('div.row', {}, button(playing ? 'Arrêter le test' : 'Lancer le test', playing ? 'stop' : 'play', act(() => call('play', p.id, !playing)), 'primary', { disabled: !g.linked }), button('Capturer l’écran', 'camera', act(async () => { await call('capture', p.id); toast('Capture ajoutée aux Assets'); }), '', { disabled: !g.linked }), button('Lire la console', 'terminal', act(async () => { log = await call('console', p.id) || 'Console vide.'; }), '', { disabled: !g.linked })), log && h('pre', {}, log)),
       h('section.box', {}, h('h2', {}, 'Publier'), h('ol', {}, h('li', {}, 'Dans Studio : File › Publish to Roblox. BWO Vibe ne publie jamais le jeu à ta place.'), h('li', {}, 'Ajoute ensuite ta miniature et ton icône sur la page du jeu. ', h('button.link', { onclick: () => { (S.filters ??= {})[p.id] = { kind: 'miniature', review: false, open: null, q: '' }; go(p.id, 'assets'); } }, 'Voir les miniatures'))), button('Ouvrir le tableau de bord Roblox', 'link', () => call('link', 'creator'))),
     );
+  }
+  function codeBox() {
+    const { state, error, places = [], skipped = [], fresh } = g.sync, on = state === 'on', ask = places.find((x) => x.ask)?.ask, ready = places.filter((x) => !x.ask), problems = places.flatMap((x) => x.problems);
+    const few = (list, count = list.length) => `${list.slice(0, 12).join(', ')}${count > 12 ? `… (${count} en tout)` : ''}`;
+    return h('section.box', {}, h('div.row.between', {}, h('h2', {}, h('i.dot', { class: ready.length && !error ? 'ok' : '' }), 'Code vers Studio'),
+      on ? button('Arrêter', 'stop', act(() => call('syncStop', p.id))) : button('Démarrer la synchro', 'play', act(() => call('syncStart', p.id)), 'primary', { disabled: !S.tools.studio })),
+    !on ? h('p.muted', {}, 'Envoie le code dans la place ouverte, à chaque fichier enregistré.')
+      : ready.length ? h('p', {}, 'Le code arrive en direct dans ', h('strong', {}, ready.map((x) => x.name).join(', ')), '.')
+        : !ask && h('p.muted', {}, 'En attente de la place de ce projet dans Studio.', fresh && ' Le plugin BWO Vibe vient d’être installé : si Studio est déjà ouvert, ferme-le et rouvre-le une fois.'),
+    ask && h('div.notice', {}, h('p', {}, h('strong', {}, 'Cette place ne correspond pas à tes fichiers.'), ' La synchro va remplacer ou retirer : ', few(ask.names, ask.count), '. Dans Studio, Ctrl+Z revient en arrière.'), button('Remplacer par mes fichiers', 'check', act(() => call('syncAccept', p.id)), 'primary')),
+    error && h('pre.bad', {}, error),
+    problems.length > 0 && h('p.muted', {}, 'Refusé par Studio : ', few(problems)),
+    on && skipped.length > 0 && h('p.muted', {}, 'Fichiers non envoyés (type non géré) : ', few(skipped)));
   }
   root.append(h('p.muted', {}, 'Recherche de Roblox Studio…'));
   refresh();

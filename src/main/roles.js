@@ -75,12 +75,12 @@ Ne code pas l’interface en Luau de toi-même : une fois la maquette validée, 
 ${chatgpt && visual ? 'Ne crée pas de modèle 3D : dis à l’utilisateur de le commander avec « Modèle 3D » dans l’Atelier, ou à un agent Artiste 3D.' : blender ? `Blender : "${blender}" -b --factory-startup -P script.py. Exporte en GLB (textures incluses) et fais un rendu PNG temporaire hors du projet pour te relire.` : 'Blender n’est pas installé : propose à l’utilisateur de l’installer, ou utilise les outils de génération de Roblox Studio.'}
 
 ## Effets (.json dans src/shared/vfx/)
-Le même fichier sert à l’aperçu de l’app et au jeu (Rojo en fait un ModuleScript, joué par src/shared/Vfx.luau s’il existe).
+Le même fichier sert à l’aperçu de l’app et au jeu (la synchro en fait un ModuleScript, joué par src/shared/Vfx.luau s’il existe).
 {"duration":1.5,"loop":false,"emitters":[{"name":"Éclat","shape":"glow|spark|smoke|ring|star","texture":"rbxassetid://…","previewTexture":"art/images/x.png","Burst":30,"Rate":0,"Delay":0,"Duration":0.3,"Lifetime":[0.4,0.9],"Speed":[8,16],"SpreadAngle":[180,180],"EmissionDirection":"Top","Rotation":[0,360],"RotSpeed":[-90,90],"Size":[[0,0.5],[0.2,2],[1,0]],"Transparency":[[0,0],[1,1]],"Color":[[0,[255,220,120]],[1,[255,60,20]]],"Acceleration":[0,-10,0],"Drag":2,"LightEmission":1,"Offset":[0,0,0]}],"lights":[{"Color":[255,160,60],"Brightness":4,"Range":14,"Duration":0.4}]}
 Les noms sont ceux de ParticleEmitter. shape sert à l’aperçu quand il n’y a pas de texture ; dans le jeu, publie une texture.
 
 ## Code
-Le code vit dans les fichiers, pas dans Studio : Rojo l’envoie dans Studio. Ne modifie jamais un script depuis Studio. En tête de chaque fichier de système, ajoute « --@systeme Catégorie / Nom » (Économie, Progression, Monde, Gameplay, Objets, Récompenses, Social, Boutique) : cela dessine la carte du jeu.
+Le code vit dans les fichiers, pas dans Studio : l’app l’envoie dans Studio à chaque enregistrement, selon default.project.json (format Rojo). Ne modifie jamais un script depuis Studio. En tête de chaque fichier de système, ajoute « --@systeme Catégorie / Nom » (Économie, Progression, Monde, Gameplay, Objets, Récompenses, Social, Boutique) : cela dessine la carte du jeu.
 
 ## Roblox Studio
 ${studioName ? `La place de ce projet est « ${studioName} ».` : 'La place de ce projet n’est pas ouverte : appelle open_studio avant de te servir de Studio.'} N’utilise que son studio_id : les autres fenêtres Studio sont à d’autres projets. Un seul agent du projet pilote Studio à la fois, chacun son tour : si Studio est occupé, l’app te met dans la file d’attente. Avance alors sur autre chose et termine ton tour, un message te préviendra. Fini avec Studio, termine ton tour sans traîner : c’est ce qui le rend au suivant. Ne publie jamais le jeu toi-même.

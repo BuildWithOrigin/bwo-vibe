@@ -5,7 +5,6 @@ import { S } from './app.js';
 const TOOLS = [
   ['claude', 'Claude Code', 'Les agents travaillent avec lui.', true],
   ['studio', 'Roblox Studio', 'Pour tester et publier tes jeux.', true],
-  ['rojo', 'Rojo', 'Envoie le code dans Studio.'],
   ['git', 'Git', 'Pour revenir en arrière.'],
   ['blender', 'Blender', 'Pour les modèles 3D.'],
   ['codex', 'Codex', 'Pour les images avec ChatGPT. Sans lui, Claude les fait.'],
@@ -36,8 +35,7 @@ export function mountGuide(main, { brand, start, addProject, skip }) {
 
   function paint() {
     fill(tools, TOOLS.map(([key, name, text, needed]) => row(S.tools[key], name, needed ? text : `Facultatif. ${text}`,
-      !S.tools[key] && button(busy === key ? 'Installation…' : 'Installer', 'upload', () => install(key), needed ? 'primary' : '', { disabled: !!busy, 'aria-label': `Installer ${name}` }))),
-    S.tools.rojo && S.tools.studio && !S.tools.rojoPlugin && row(false, 'Plugin Rojo pour Studio', 'Facultatif. Il reçoit le code dans Studio.', button('Installer', 'upload', () => during('plugin', async () => { S.tools = await call('installRojoPlugin'); }), '', { disabled: !!busy, 'aria-label': 'Installer le plugin Rojo' })));
+      !S.tools[key] && button(busy === key ? 'Installation…' : 'Installer', 'upload', () => install(key), needed ? 'primary' : '', { disabled: !!busy, 'aria-label': `Installer ${name}` }))));
     fill(account, row(signedIn, signedIn ? 'Compte connecté' : 'Connecte-toi à Claude', signedIn ? 'Tes agents utilisent ton abonnement.' : 'Il faut un abonnement Claude payant ou un compte Console. Une fenêtre s’ouvre, puis ton navigateur.',
       !signedIn && button(busy === 'compte' ? 'Connexion…' : 'Se connecter', 'link', () => during('compte', () => call('signIn', '')), 'primary', { disabled: !!busy || !S.tools.claude })));
     const missing = !S.tools.claude ? 'Installe d’abord Claude Code.' : signedIn === false ? 'Connecte d’abord ton compte Claude.' : '';

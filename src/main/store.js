@@ -18,13 +18,12 @@ export function readJson(file, fallback) {
   }
 }
 
-/** The project's Rojo file, which belongs to the user: never written, comments and trailing commas accepted like Rojo does. */
-export function readRojo(dir) {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(dir, 'default.project.json'), 'utf8').replace(/^\uFEFF/, '')
-      .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '$1').replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, '$1'));
-  } catch { return null; }
-}
+/** A JSON file with comments and trailing commas, accepted like Rojo does. */
+export const looseJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+  .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '$1').replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, '$1'));
+
+/** The project's Rojo file, which belongs to the user: never written. */
+export function readRojo(dir) { try { return looseJson(path.join(dir, 'default.project.json')); } catch { return null; } }
 
 /** Absolute path of `rel` inside `root`; throws if it escapes, symlinks and junctions included. */
 export function inside(root, rel) {

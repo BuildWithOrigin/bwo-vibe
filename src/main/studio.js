@@ -1,8 +1,8 @@
-// Talks to Roblox Studio through its built-in MCP server, and runs `rojo serve` for code sync.
+// Talks to Roblox Studio through its built-in MCP server.
 import path from 'node:path';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
-import { STUDIO_MCP, tools, killTree, run } from './tools.js';
+import { STUDIO_MCP, killTree } from './tools.js';
 import { readRojo } from './store.js';
 import { slug } from './projects.js';
 
@@ -65,6 +65,7 @@ export async function listStudios() {
 export const knownStudios = () => last;
 
 const bare = (s) => slug(String(s).replace(/\.rbxlx?$/i, '').replace(/\s*\(.*\)$/, '')).toLowerCase();
+export const sameName = (a, b) => bare(a) === bare(b);
 const keyOf = (s) => (s.placeId ? `place:${s.placeId}` : `nom:${s.file ?? s.name}`);
 
 /** The open Studio window that belongs to this project: the one the user linked, else the one with the same name. */
@@ -109,52 +110,18 @@ export async function openStudio(project, open, { find = findStudio, wait = 4000
   return s;
 }
 
-// --- Rojo ---------------------------------------------------------------------------------------
-const serving = new Map(); // project id -> { proc, port, state, log }
-
-export function rojoStatus(id) {
-  const s = serving.get(id);
-  return s ? { state: s.state, port: s.port, log: s.log.slice(-1500) } : { state: 'off' };
-}
-
-export function rojoStart(project, onChange) {
-  if (['on', 'starting'].includes(serving.get(project.id)?.state)) return;
-  if (!tools.rojo) throw new Error("Rojo n'est pas installé.");
-  const config = readRojo(project.dir);
-  if (!config) throw new Error("Ce projet n'a pas de default.project.json lisible : Rojo ne sait pas quoi synchroniser.");
-  const s = { port: config.servePort ?? 34872, state: 'starting', log: '' };
-  s.proc = spawn(tools.rojo, ['serve', '--color', 'never'], { cwd: project.dir, windowsHide: true });
-  serving.set(project.id, s);
-  const read = (d) => {
-    s.log = (s.log + d).slice(-8000);
-    if (s.state === 'starting' && /listening/i.test(s.log)) { s.state = 'on'; onChange(); }
-  };
-  s.proc.stdout.on('data', read); s.proc.stderr.on('data', read);
-  s.proc.on('error', (e) => { s.log += e.message; s.state = 'error'; onChange(); });
-  s.proc.on('exit', () => { if (serving.get(project.id) === s) { s.state = s.stopped ? 'off' : 'error'; onChange(); } });
-  onChange();
-}
-export function rojoStop(id) {
-  const s = serving.get(id);
-  if (!s) return;
-  s.stopped = true;
-  killTree(s.proc.pid);
-}
-export function stopAll() { for (const id of serving.keys()) rojoStop(id); studio.stop(); }
-
 function localPlace(project) {
   const dir = path.join(project.dir, 'build');
   const found = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /\.rbxlx?$/i.test(f)).map((f) => path.join(dir, f)) : [];
   return found.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
 }
-/** Path of the project's place file; built from the code only when it does not exist yet. */
-export async function placeFile(project) {
+const EMPTY = 'PHJvYmxveCGJ/w0KGgoAAAAAAAAAAAAAAAAAAAAAAABQUk5UBgAAAAUAAAAAAAAAUAAAAAAARU5EAAAAAAAJAAAAAAAAADwvcm9ibG94Pg=='; // a place with nothing in it
+/** Path of the project's place file; an empty one is made when there is none yet, the sync then fills it. */
+export function placeFile(project) {
   const known = localPlace(project);
   if (known) return known;
-  if (!tools.rojo) throw new Error("Rojo n'est pas installé.");
-  const dir = path.join(project.dir, 'build');
+  const dir = path.join(project.dir, 'build'), file = path.join(dir, `${slug(project.name) || 'Jeu'}.rbxl`);
   fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `${slug(project.name) || 'Jeu'}.rbxl`);
-  await run(tools.rojo, ['build', '-o', file], { cwd: project.dir, windowsHide: true });
+  fs.writeFileSync(file, Buffer.from(EMPTY, 'base64'));
   return file;
 }
