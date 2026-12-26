@@ -22,13 +22,14 @@ const hash = async (text) => b64(new Uint8Array(await crypto.subtle.digest('SHA-
 const page = (text, status = 200) => new Response(`<!DOCTYPE html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>BWO Vibe</title><body style="font:18px system-ui;display:grid;place-content:center;min-height:90vh;text-align:center">${text}</body></html>`, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } });
 
 export class Accounts {
-  /** @param sql a Durable Object's SQL storage ; @param env DISCORD_ID, DISCORD_SECRET, STORE_KEY */
+  /** @param sql a Durable Object's SQL storage ; @param env DISCORD_ID, DISCORD_SECRET, STORE_KEY, STATS_KEY */
   constructor(sql, env) { this.sql = sql; this.env = env; sql.exec(TABLES); }
   #all(query, ...values) { return this.sql.exec(query, ...values).toArray(); }
 
   async handle(request) {
     const url = new URL(request.url), action = url.pathname.slice('/compte/'.length);
     try {
+      if (action === 'stats') return Response.json(await this.#stats(request));
       if (!this.env.DISCORD_ID || !this.env.DISCORD_SECRET || !this.env.STORE_KEY) throw new Refusal('Les comptes ne sont pas encore ouverts.', 503);
       if (request.method === 'GET') {
         if (action === 'connexion') return this.#toDiscord(url);
@@ -47,6 +48,20 @@ export class Accounts {
       const known = e instanceof Refusal, text = known ? e.message : 'Le serveur des comptes a eu un problème. Réessaie.';
       return request.method === 'GET' ? page(text, known ? e.status : 500) : Response.json({ error: text }, { status: known ? e.status : 500 });
     }
+  }
+
+  /** Totals for the site's admin page, which holds STATS_KEY: nobody's name. */
+  async #stats(request) {
+    const given = await hash(request.headers.get('authorization') ?? '');
+    if (!this.env.STATS_KEY || given !== await hash(`Bearer ${this.env.STATS_KEY}`)) throw new Refusal('Introuvable', 404);
+    const now = Date.now(), count = (query, ...values) => this.#all(`SELECT COUNT(*) AS n FROM ${query}`, ...values)[0].n;
+    const since = (column, days) => count(`users WHERE ${column} > ?`, now - days * DAY);
+    return {
+      users: count('users'), new7: since('created_at', 7), new30: since('created_at', 30),
+      active1: since('read_at', 1), active7: since('read_at', 7), active30: since('read_at', 30), // read_at: at most one day behind
+      teams: count('teams'), teammates: count('(SELECT DISTINCT user FROM members WHERE joined = 1)'),
+      days: Object.fromEntries(this.#all("SELECT date(created_at / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM users WHERE created_at > ? GROUP BY day", now - 30 * DAY).map((d) => [d.day, d.n])),
+    };
   }
 
   // --- Signing in ---------------------------------------------------------------------------------

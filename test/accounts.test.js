@@ -66,3 +66,13 @@ test('accounts: name and picture follow Discord; a deleted account leaves nothin
   assert.equal((await s.ask('moi', {}, ana.session)).status, 401);
   await bob.ok('deconnexion'); assert.equal((await s.ask('moi', {}, bob.session)).status, 401);
 });
+
+test('accounts: the totals are for the holder of the key, and name nobody', async (t) => {
+  const s = fakeAccounts(t), ana = await s.signIn('ana'), bob = await s.signIn('bob'); await s.signIn('zoe');
+  const { team } = await ana.ok('partager', { name: 'Jeu' }); await ana.ok('inviter', { team, handle: 'bob' }); await bob.ok('repondre', { team, yes: true });
+  s.db.prepare("UPDATE users SET created_at = ?, read_at = ? WHERE handle = 'zoe'").all(Date.now() - 40 * 864e5, Date.now() - 10 * 864e5);
+  for (const key of ['', 'faux', ana.session]) assert.equal((await s.ask('stats', {}, key)).status, 404);
+  const { days, ...totals } = await (await s.ask('stats', {}, 'stats')).json();
+  assert.deepEqual(totals, { users: 3, new7: 2, new30: 2, active1: 2, active7: 2, active30: 3, teams: 1, teammates: 1 });
+  assert.deepEqual(days, { [new Date().toISOString().slice(0, 10)]: 2 });
+});

@@ -4,7 +4,7 @@ L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des
 
 - **Agents** : une équipe de Claude Code et de ChatGPT (Codex), chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, graphiste, interfaces, miniatures, testeur). Claude fait le code, la 3D et les effets ; ChatGPT fait les images, les interfaces et la charte graphique. Tout se change dans les réglages, où tu peux aussi brancher plusieurs comptes Claude : chaque agent travaille sur le sien.
 - **Atelier et assets** : commande une charte graphique, une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, valide-le ou demande de le refaire.
-- **Mon jeu** : relie Roblox Studio (une fenêtre par projet, les agents y passent chacun leur tour), envoie le code avec Rojo, lance un test, lis la console.
+- **Mon jeu** : relie Roblox Studio (une fenêtre par projet, les agents y passent chacun leur tour), envoie le code dans Studio à chaque fichier enregistré, lance un test, lis la console.
 - **Téléphone** : scanne un code dans les réglages, puis lance des agents, commande des créations, valide-les, écris tes notes et vois ton jeu d’où tu veux. Il te prévient quand un agent a besoin de toi. Le PC reste allumé, avec l’app ouverte.
 - **Compte** : l’app s’ouvre avec un compte, créé en se connectant avec Discord (pseudo et photo).
 - **Équipe** : invite tes amis sur un projet avec leur pseudo Discord. Tu choisis les notes et les fichiers (images, vidéos, sons, modèles 3D) que tu partages, et chacun voit ce que font les agents des autres. Le code n’est pas partagé, et le projet doit être ouvert sur le PC qui le partage.
@@ -42,7 +42,7 @@ npm run deploy    # après un changement de relay/ ou de src/phone/
 
 1. Créer une application sur https://discord.com/developers/applications. Dans OAuth2, ajouter la redirection `https://bwo-vibe.bwo-vibe-relay.workers.dev/compte/retour`.
 2. Mettre son Client ID dans `DISCORD_ID` (`relay/wrangler.jsonc`).
-3. Dans `relay` : `npx wrangler secret put DISCORD_SECRET` (le Client Secret), puis `npx wrangler secret put STORE_KEY` avec le résultat de `node -p "crypto.randomBytes(32).toString('base64url')"`. Changer `STORE_KEY` plus tard rend illisibles les jetons et les équipes déjà gardés.
+3. Dans `relay` : `npx wrangler secret put DISCORD_SECRET` (le Client Secret), puis `npx wrangler secret put STORE_KEY` avec le résultat de `node -p "crypto.randomBytes(32).toString('base64url')"`. Changer `STORE_KEY` plus tard rend illisibles les jetons et les équipes déjà gardés. `STATS_KEY`, facultatif, ouvre `/compte/stats` (des totaux, sans aucun nom) à la page `/admin/vibe` du site, qui a la même valeur dans `VIBE_STATS_KEY`.
 4. `npm run deploy`.
 
 ## Publier une version

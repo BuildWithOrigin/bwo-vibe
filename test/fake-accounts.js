@@ -16,7 +16,7 @@ export function fakeAccounts(t) {
     const name = form.code ?? /^refresh-(\w+)$/.exec(form.refresh_token)[1];
     return Response.json({ access_token: `access-${name}-${turn}`, refresh_token: `refresh-${name}`, expires_in: turn ? 600000 : 1 });
   };
-  const accounts = new Accounts(sql, { DISCORD_ID: 'app', DISCORD_SECRET: 'secret', STORE_KEY: randomBytes(32).toString('base64url') });
+  const accounts = new Accounts(sql, { DISCORD_ID: 'app', DISCORD_SECRET: 'secret', STORE_KEY: randomBytes(32).toString('base64url'), STATS_KEY: 'stats' });
   globalThis.fetch = async (to, init = {}) => { const u = new URL(to); return u.origin === 'https://discord.com' ? discord(u.pathname, init) : u.origin === url ? accounts.handle(new Request(to, init)) : real(to, init); };
   t.after(() => { globalThis.fetch = real; });
   const ask = (action, body = {}, session = '') => fetch(`${url}/compte/${action}`, { method: 'POST', body: JSON.stringify(body), headers: !session ? {} : { authorization: `Bearer ${session}` } });
