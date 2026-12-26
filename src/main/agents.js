@@ -21,7 +21,7 @@ const HOOKS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionReque
 const READY = ['done', 'interrupted', 'error']; // turn over: a message can be typed in
 const MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'];
 export const CHATGPT = 'chatgpt'; // this "model" starts Codex, which picks OpenAI's recommended model
-const QUIET_TOOLS = ['set_status', 'show_asset', 'request_review', 'list_assets', 'render_image', 'studio_capture', 'open_studio'];
+const QUIET_TOOLS = ['set_status', 'show_asset', 'request_review', 'list_assets', 'render_image', 'studio_capture', 'open_studio', 'game_stats'];
 
 /** Whether Codex currently has permission requests judged by its own reviewer rather than by the user. */
 const selfReviewed = (transcript) => { try { const t = fs.readFileSync(transcript, 'utf8'); return t.lastIndexOf('"approvals_reviewer":"auto_review"') > t.lastIndexOf('"approvals_reviewer":"user"'); } catch { return false; } };

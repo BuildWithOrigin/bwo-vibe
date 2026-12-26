@@ -26,6 +26,7 @@ import { readMap } from './map.js';
 import * as assets from './assets.js';
 import * as st from './studio.js';
 import { Sync } from './sync.js';
+import { gameStats } from './stats.js';
 import { update, watchUpdates, checkUpdate, assertInstaller, installUpdate } from './updates.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'bwo', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
@@ -393,6 +394,7 @@ const api = {
   fetchShared: (id, from, rel) => teams.fetch(id, from, rel),
 
   game: gameStatus,
+  stats: (id) => gameStats(projects.get(id)),
   linkPlace: (id, key) => { projects.update(id, { place: key ?? undefined }); return gameStatus(id); },
   openPlace: async (id) => {
     const project = projects.get(id), file = st.placeFile(project);

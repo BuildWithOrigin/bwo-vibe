@@ -4,14 +4,24 @@ import { S, go } from './app.js';
 // --- My game: Studio, code sync, tests, publishing ---------------------------------------------------------
 export function mountGame(body, p) {
   fill(document.getElementById('head-left'));
-  let g = null, dead = false, timer, log = '';
+  let g = null, dead = false, timer, log = '', stats, statsOf, statsAt = 0; // stats: undefined while asking, null when not published
   const root = h('div.scroll.game');
   body.append(root);
-  const refresh = async () => { clearTimeout(timer); try { g = await window.bwo.call('game', p.id); } catch { /* next round */ } if (dead) return; paint(); timer = setTimeout(refresh, 5000); };
+  const refresh = async () => { clearTimeout(timer); try { g = await window.bwo.call('game', p.id); } catch { /* next round */ } if (dead) return; paint(); readStats(); timer = setTimeout(refresh, 5000); };
+  /** Once a minute, and at once when another place is linked. */
+  async function readStats() {
+    const of = g && `${g.place} ${g.linked?.key}`;
+    if (!g || (of === statsOf && Date.now() - statsAt < 60000)) return;
+    if (of !== statsOf) stats = undefined;
+    statsOf = of; statsAt = Date.now();
+    const got = await window.bwo.call('stats', p.id).catch((e) => ({ error: e.message }));
+    if (dead || of !== statsOf) return;
+    stats = got; paint();
+  }
   const act = (fn) => async (e) => { const b = e.target.closest('button'); b.disabled = true; try { await fn(); await refresh(); } finally { b.disabled = false; } };
   let shown = '';
   function paint() {
-    const key = JSON.stringify(g) + log;
+    const key = JSON.stringify([g, stats === undefined, stats]) + log;
     if (!g || key === shown) return;
     shown = key;
     const playing = g.linked?.mode === 'Play';
@@ -27,10 +37,20 @@ export function mountGame(body, p) {
         !g.linked && !g.studios.length && S.tools.studio && h('p.muted', {}, 'Studio est ouvert mais invisible ici ? Active « Enable Studio as MCP server » dans Assistant › … › Manage MCP Servers. ', h('button.link', { onclick: () => call('link', 'mcp') }, 'Voir l’aide de Roblox')),
         others.length > 0 && h('div.list', {}, h('small.muted', {}, 'Autres places ouvertes'), others.map((s) => h('div.row.between', {}, h('span', {}, s.name), button('Relier à ce projet', 'link', act(async () => { if (await confirmBox('Relier cette place ?', `Les agents de « ${p.name} » pourront modifier « ${s.name} ».`, 'Relier', false)) await call('linkPlace', p.id, s.key); }))))),
         g.place && button('Ne plus relier de place', 'x', act(() => call('linkPlace', p.id, null)), 'ghost'), g.holder && button(`Libérer Studio (${g.holder.name})`, 'x', act(() => call('freeStudio', p.id)), 'ghost')),
+      statsBox(),
       codeBox(),
       h('section.box', {}, h('h2', {}, 'Tester'), h('div.row', {}, button(playing ? 'Arrêter le test' : 'Lancer le test', playing ? 'stop' : 'play', act(() => call('play', p.id, !playing)), 'primary', { disabled: !g.linked }), button('Capturer l’écran', 'camera', act(async () => { await call('capture', p.id); toast('Capture ajoutée aux Assets'); }), '', { disabled: !g.linked }), button('Lire la console', 'terminal', act(async () => { log = await call('console', p.id) || 'Console vide.'; }), '', { disabled: !g.linked })), log && h('pre', {}, log)),
       h('section.box', {}, h('h2', {}, 'Publier'), h('ol', {}, h('li', {}, 'Dans Studio : File › Publish to Roblox. BWO Vibe ne publie jamais le jeu à ta place.'), h('li', {}, 'Ajoute ensuite ta miniature et ton icône sur la page du jeu. ', h('button.link', { onclick: () => { (S.filters ??= {})[p.id] = { kind: 'miniature', review: false, open: null, q: '' }; go(p.id, 'assets'); } }, 'Voir les miniatures'))), button('Ouvrir le tableau de bord Roblox', 'link', () => call('link', 'creator'))),
     );
+  }
+  function statsBox() {
+    const n = (v) => v.toLocaleString('fr-FR'), votes = stats ? stats.likes + stats.dislikes : 0;
+    const figure = (label, value, detail) => h('div', {}, h('small', {}, label), h('strong', {}, value), detail && h('small', {}, detail));
+    return h('section.box', {}, h('h2', {}, 'Statistiques'),
+      stats === undefined ? h('p.muted', {}, 'Lecture des chiffres sur Roblox…')
+        : stats === null ? h('p.muted', {}, 'Publie ton jeu, puis ouvre-le une fois dans Studio, relié à ce projet : ses visites, ses joueurs et ses avis s’afficheront ici.')
+          : stats.error ? h('p.muted', {}, stats.error)
+            : h('div.figures', {}, figure('Joueurs en ligne', n(stats.playing)), figure('Visites', n(stats.visits)), figure('Avis positifs', votes ? `${Math.round(100 * stats.likes / votes)} %` : '–', votes ? `sur ${n(votes)} avis` : 'Aucun avis'), figure('Favoris', n(stats.favorites))));
   }
   function codeBox() {
     const { state, error, places = [], skipped = [], fresh } = g.sync, on = state === 'on', ask = places.find((x) => x.ask)?.ask, ready = places.filter((x) => !x.ask), problems = places.flatMap((x) => x.problems);

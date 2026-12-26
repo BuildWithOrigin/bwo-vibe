@@ -1,5 +1,8 @@
 // What each version changes, for its users. The newest first; a release without its entry fails the tests.
 export const NEWS = [
+  { version: '0.11.0', items: [
+    'Mon jeu affiche les statistiques de ton jeu publié : joueurs en ligne, visites, avis et favoris. Tes agents peuvent les lire pour te proposer des améliorations.',
+  ] },
   { version: '0.10.0', items: [
     'BWO Vibe a des comptes : connecte-toi avec Discord, ton pseudo et ta photo suivent.',
     'Les équipes passent par les comptes : invite un ami avec son pseudo Discord, il accepte depuis son accueil, et tu peux le retirer quand tu veux. Une équipe créée avec un code est à refaire ; ce que tu partageais reste choisi.',

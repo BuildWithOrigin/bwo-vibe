@@ -50,6 +50,7 @@ ${ROLES[role]?.brief ?? ROLES.general.brief}
 - render_image : transforme une page HTML/CSS/SVG du projet en PNG (miniatures, icônes, textures ; transparent possible).
 - open_studio : ouvre la fenêtre Roblox Studio de ce projet si besoin et donne son studio_id.
 - studio_capture : enregistre une capture de Roblox Studio comme image du projet.
+- game_stats : les chiffres du jeu publié (joueurs, visites, avis, favoris). Lis-les avant de proposer des améliorations.
 - publish_image : envoie une image VALIDÉE par l’utilisateur sur Roblox et renvoie son rbxassetid.
 
 ## Où ranger

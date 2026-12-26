@@ -7,6 +7,7 @@ import * as assets from './assets.js';
 import { studio, findStudio, openStudio } from './studio.js';
 import { imageUrl } from './server.js';
 import { renderHtml } from './render.js';
+import { gameStats } from './stats.js';
 
 const obj = (properties, required = []) => ({ type: 'object', properties, required });
 const str = (description) => ({ type: 'string', description });
@@ -101,6 +102,9 @@ export function makeToolset({ projects, agents, changed, attention, openWindow }
         if (wait) throw new Error(wait);
         return `Capture écrite : ${await captureStudio(projectOf(pane), out, { camera_position, look_at_position })}`;
       } },
+    { name: 'game_stats', description: 'Donne les chiffres publics du jeu publié sur Roblox : joueurs en ligne (playing), visites, favoris, avis positifs et négatifs, date de mise à jour.',
+      inputSchema: obj({}),
+      run: async (pane) => JSON.stringify(await gameStats(projectOf(pane)) ?? 'Ce projet n’est relié à aucun jeu publié.') },
     { name: 'publish_image', description: 'Envoie sur Roblox une image validée par l’utilisateur et renvoie son rbxassetid.',
       inputSchema: obj({ path: str('Image du projet') }, ['path']),
       run: async (pane, a) => { const id = await publishImage(projectOf(pane), a.path); changed(pane.projectId); return id; } },
