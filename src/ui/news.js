@@ -1,5 +1,11 @@
 // What each version changes, for its users. The newest first; a release without its entry fails the tests.
 export const NEWS = [
+  { version: '0.10.0', items: [
+    'BWO Vibe a des comptes : connecte-toi avec Discord, ton pseudo et ta photo suivent.',
+    'Les équipes passent par les comptes : invite un ami avec son pseudo Discord, il accepte depuis son accueil, et tu peux le retirer quand tu veux. Une équipe créée avec un code est à refaire ; ce que tu partageais reste choisi.',
+    'Roblox Studio a sa file d’attente : dans un même projet, les agents y passent chacun leur tour, et celui qui attend est prévenu quand Studio est à lui.',
+    'Chaque projet a sa propre fenêtre Studio : un agent ouvre celle de son projet s’il en a besoin, sans gêner les autres.',
+  ] },
   { version: '0.9.0', items: [
     'Fais un jeu avec tes amis : dans le panneau Équipe, partage les notes, images, vidéos, sons et modèles 3D que tu choisis, et vois ce que font leurs agents.',
     'La page du téléphone est réorganisée : ce qui t’attend est en haut, et chaque projet a ses onglets.',

@@ -4,9 +4,10 @@ L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des
 
 - **Agents** : une équipe de Claude Code et de ChatGPT (Codex), chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, graphiste, interfaces, miniatures, testeur). Claude fait le code, la 3D et les effets ; ChatGPT fait les images, les interfaces et la charte graphique. Tout se change dans les réglages, où tu peux aussi brancher plusieurs comptes Claude : chaque agent travaille sur le sien.
 - **Atelier et assets** : commande une charte graphique, une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, valide-le ou demande de le refaire.
-- **Mon jeu** : relie Roblox Studio, envoie le code avec Rojo, lance un test, lis la console.
+- **Mon jeu** : relie Roblox Studio (une fenêtre par projet, les agents y passent chacun leur tour), envoie le code avec Rojo, lance un test, lis la console.
 - **Téléphone** : scanne un code dans les réglages, puis lance des agents, commande des créations, valide-les, écris tes notes et vois ton jeu d’où tu veux. Il te prévient quand un agent a besoin de toi. Le PC reste allumé, avec l’app ouverte.
-- **Équipe** : invite tes amis sur un projet. Tu choisis les notes et les fichiers (images, vidéos, sons, modèles 3D) que tu partages, et chacun voit ce que font les agents des autres. Le code n’est pas partagé, et le projet doit être ouvert sur le PC qui le partage.
+- **Compte** : l’app s’ouvre avec un compte, créé en se connectant avec Discord (pseudo et photo).
+- **Équipe** : invite tes amis sur un projet avec leur pseudo Discord. Tu choisis les notes et les fichiers (images, vidéos, sons, modèles 3D) que tu partages, et chacun voit ce que font les agents des autres. Le code n’est pas partagé, et le projet doit être ouvert sur le PC qui le partage.
 - **Carte, notes, historique** : la structure du jeu, tes documents, et un retour en arrière possible.
 
 **[Télécharger](https://github.com/BuildWithOrigin/bwo-vibe/releases/latest/download/BWO-Vibe-Setup.exe)** · [Documentation](https://vibe.buildwithorigin.fr/docs/installation)
@@ -24,7 +25,7 @@ npm run dist    # crée dist/BWO-Vibe-Setup.exe
 
 `src/main` : processus principal. `src/ui` : interface, sans framework. `template` : point de départ des nouveaux jeux.
 
-### Le relais du téléphone
+### Le relais : téléphone, équipes et comptes
 
 `relay` (Cloudflare Workers) sert la page du téléphone (`src/phone`) et fait passer les messages entre elle et le PC. Ils sont chiffrés avec le secret du QR code, que le relais ne reçoit jamais. La page vient du même serveur : c’est à lui qu’il faut faire confiance pour elle.
 
@@ -34,6 +35,15 @@ npm install
 npm run dev       # puis lancer l’app avec BWO_RELAY=http://localhost:8787
 npm run deploy    # après un changement de relay/ ou de src/phone/
 ```
+
+`relay/accounts.js` garde les comptes : identifiant, pseudo et photo Discord, équipes, et les jetons Discord (scopes `identify` et `guilds.join`), chiffrés avec `STORE_KEY`. Il donne aux membres d’une équipe le secret de leur salon : contrairement au téléphone, le serveur connaît donc ce secret. Les notes et les fichiers partagés passent chiffrés par le relais et n’y sont pas gardés.
+
+À faire une fois, avant de publier une version de l’app qui demande un compte :
+
+1. Créer une application sur https://discord.com/developers/applications. Dans OAuth2, ajouter la redirection `https://bwo-vibe.bwo-vibe-relay.workers.dev/compte/retour`.
+2. Mettre son Client ID dans `DISCORD_ID` (`relay/wrangler.jsonc`).
+3. Dans `relay` : `npx wrangler secret put DISCORD_SECRET` (le Client Secret), puis `npx wrangler secret put STORE_KEY` avec le résultat de `node -p "crypto.randomBytes(32).toString('base64url')"`. Changer `STORE_KEY` plus tard rend illisibles les jetons et les équipes déjà gardés.
+4. `npm run deploy`.
 
 ## Publier une version
 

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { inside } from './store.js';
 import * as assets from './assets.js';
-import { studio, studioFor, listStudios } from './studio.js';
+import { studio, findStudio, openStudio } from './studio.js';
 import { imageUrl } from './server.js';
 import { renderHtml } from './render.js';
 
@@ -12,7 +12,7 @@ const obj = (properties, required = []) => ({ type: 'object', properties, requir
 const str = (description) => ({ type: 'string', description });
 
 export async function linkedStudio(project) {
-  const s = studioFor(project, await listStudios());
+  const s = await findStudio(project);
   if (!s) throw new Error("Aucune place Roblox Studio ouverte n'est reliée à ce projet (onglet « Mon jeu »).");
   return s;
 }
@@ -52,7 +52,7 @@ export async function publishImage(project, p) {
   } finally { link.done(); }
 }
 
-export function makeToolset({ projects, agents, changed, attention }) {
+export function makeToolset({ projects, agents, changed, attention, openWindow }) {
   const projectOf = (pane) => projects.get(pane.projectId);
   const provenance = (pane) => ({ agent: pane.name, agentId: pane.id });
   const show = (pane, p, info) => assets.register(projectOf(pane), p, { ...provenance(pane), prompt: pane.job?.description, ...info });
@@ -91,11 +91,14 @@ export function makeToolset({ projects, agents, changed, attention }) {
         fs.writeFileSync(out, png);
         return `Image écrite : ${a.out}`;
       } },
+    { name: 'open_studio', description: 'Ouvre la fenêtre Roblox Studio de ce projet si elle ne l’est pas déjà, et renvoie son studio_id. Chaque projet a sa propre fenêtre. Peut prendre une minute.',
+      inputSchema: obj({}),
+      run: async (pane) => { const s = await openStudio(projectOf(pane), openWindow); return `Fenêtre prête : studio_id="${s.id}" (${s.name})`; } },
     { name: 'studio_capture', description: 'Enregistre ce qu’affiche Roblox Studio dans une image du projet. La caméra est facultative.',
       inputSchema: obj({ out: str('Fichier image à écrire'), camera_position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }, look_at_position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 } }, ['out']),
       run: async (pane, { out, camera_position, look_at_position }) => {
-        const holder = agents.holder(pane.projectId);
-        if (holder && holder.id !== pane.id) throw new Error(`Studio est occupé par l’agent « ${holder.name} ». Réessaie plus tard.`);
+        const wait = agents.holder(pane.projectId) && agents.takeStudio(pane); // a picture alone does not take a free Studio
+        if (wait) throw new Error(wait);
         return `Capture écrite : ${await captureStudio(projectOf(pane), out, { camera_position, look_at_position })}`;
       } },
     { name: 'publish_image', description: 'Envoie sur Roblox une image validée par l’utilisateur et renvoie son rbxassetid.',

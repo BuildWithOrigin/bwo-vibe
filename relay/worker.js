@@ -1,5 +1,7 @@
-// The relay between BWO Vibe on a PC and its phones. One room per PC. It passes sealed messages on and keeps nothing.
+// The relay between BWO Vibe on a PC and its phones, or its friends. One room per PC or team. It passes sealed messages on and keeps nothing.
+// Next to it, under /compte/, the accounts (accounts.js): these are kept.
 import { DurableObject } from 'cloudflare:workers';
+import { Accounts } from './accounts.js';
 
 const PHONES = 5, FRAME = 4e6;
 const ABSENT = 4404, FULL = 4429; // read by src/phone/app.js
@@ -51,9 +53,20 @@ export class Room extends DurableObject {
   webSocketError(ws) { this.webSocketClose(ws); }
 }
 
+/** One for everybody: accounts are small and rarely asked for. */
+export class Directory extends DurableObject {
+  constructor(ctx, env) { super(ctx, env); this.accounts = new Accounts(ctx.storage.sql, env); }
+  fetch(request) { return this.accounts.handle(request); }
+}
+
 export default {
   async fetch(request, env) {
-    const room = /^\/r\/([\w-]{43})$/.exec(new URL(request.url).pathname)?.[1];
+    const { pathname } = new URL(request.url);
+    if (pathname.startsWith('/compte/')) {
+      if (!(await env.LIMIT.limit({ key: `compte ${request.headers.get('cf-connecting-ip') ?? ''}` })).success) return Response.json({ error: 'Trop de demandes. Réessaie dans une minute.' }, { status: 429 });
+      return env.DIRECTORY.get(env.DIRECTORY.idFromName('tous')).fetch(request);
+    }
+    const room = /^\/r\/([\w-]{43})$/.exec(pathname)?.[1];
     if (!room) return new Response('Introuvable', { status: 404 });
     if (request.headers.get('upgrade') !== 'websocket') return new Response('WebSocket attendu', { status: 426 });
     if (!(await env.LIMIT.limit({ key: request.headers.get('cf-connecting-ip') ?? '' })).success) return new Response('Trop de connexions', { status: 429 });

@@ -1,4 +1,4 @@
-import { h, fill, icon, button, call, toast, confirmBox, promptBox, cube, ago, follow, people, sharedRow, weight } from './util.js';
+import { h, fill, icon, button, call, toast, confirmBox, promptBox, cube, ago, face, follow, people, sharedRow, weight } from './util.js';
 import { S, go } from './app.js';
 
 // --- My game: Studio, code sync, tests, publishing ---------------------------------------------------------
@@ -22,7 +22,7 @@ export function mountGame(body, p) {
           if (g.place?.startsWith('place:') && !await confirmBox('Ouvrir la copie locale ?', 'Ce jeu est déjà publié. Ce bouton ouvre le fichier du dossier build, qui peut être plus ancien : ne le publie pas par-dessus ton jeu. Pour la version en ligne, ouvre-la depuis l’accueil de Roblox Studio.', 'Ouvrir la copie', false)) return;
           toast(`Ouverture de ${await call('openPlace', p.id)}`);
         }), g.linked ? '' : 'primary'))),
-        g.linked ? h('p', {}, 'Relié à ', h('strong', {}, g.linked.name), playing ? ' · test en cours' : '', g.holder && ` · piloté par ${g.holder.name}`)
+        g.linked ? h('p', {}, 'Relié à ', h('strong', {}, g.linked.name), playing ? ' · test en cours' : '', g.holder && ` · piloté par ${g.holder.name}`, g.holder?.line.length > 0 && ` · en attente : ${g.holder.line.map((x) => x.name).join(', ')}`)
           : h('p.muted', {}, g.place ? 'La place reliée n’est pas ouverte dans Studio. Si tu viens de la publier, relie-la à nouveau ci-dessous.' : S.tools.studio ? 'Aucune place ouverte ne porte le nom de ce projet. Ouvre-la, ou choisis-la ci-dessous.' : 'Roblox Studio n’est pas installé.'),
         !g.linked && !g.studios.length && S.tools.studio && h('p.muted', {}, 'Studio est ouvert mais invisible ici ? Active « Enable Studio as MCP server » dans Assistant › … › Manage MCP Servers. ', h('button.link', { onclick: () => call('link', 'mcp') }, 'Voir l’aide de Roblox')),
         others.length > 0 && h('div.list', {}, h('small.muted', {}, 'Autres places ouvertes'), others.map((s) => h('div.row.between', {}, h('span', {}, s.name), button('Relier à ce projet', 'link', act(async () => { if (await confirmBox('Relier cette place ?', `Les agents de « ${p.name} » pourront modifier « ${s.name} ».`, 'Relier', false)) await call('linkPlace', p.id, s.key); }))))),
@@ -148,36 +148,33 @@ export function mountNotes(el, p) {
 
 // --- Team: friends on the same game --------------------------------------------------------------------------------
 export function mountTeam(el, p) {
-  const nickname = (title, yes, known) => promptBox(title, 'Ton nom, tel que tes amis le verront', known ?? '', yes);
+  const input = h('input', { type: 'text', placeholder: 'pseudo Discord', 'aria-label': 'Pseudo Discord de ton ami', required: true, maxlength: '40' }); // kept while the panel is drawn again
+  const invite = h('form.row', { onsubmit: async (e) => { e.preventDefault(); const b = invite.querySelector('button'); b.disabled = true; try { await call('invite', p.id, input.value); input.value = ''; toast('Invitation envoyée : ton ami la voit sur son accueil.'); } finally { b.disabled = false; } } }, input, h('button.btn.primary', { type: 'submit' }, 'Inviter'));
   let shown = '';
   const load = async () => {
     const t = await call('team', p.id), key = JSON.stringify(t);
     if (key === shown) return; // a button replaced under the mouse misses its click
     shown = key;
-    if (!t.shared) return fill(el, h('p', {}, 'Fais ce jeu à plusieurs : partage les notes, images, vidéos, sons et modèles 3D que tu choisis, et vois ce que font les agents de tes amis.'),
+    if (!t.shared) return fill(el, t.before && h('p', {}, 'Les équipes passent maintenant par les comptes Discord. Partage à nouveau ce projet, ou demande à ton ami de t’inviter : ce que tu partageais reste choisi.'),
+      h('p', {}, 'Fais ce jeu à plusieurs : partage les notes, images, vidéos, sons et modèles 3D que tu choisis, et vois ce que font les agents de tes amis.'),
       h('p.muted', {}, 'Rien ne part sans que tu le choisisses. Tes amis voient le nom, la mission et l’activité de tes agents, sans pouvoir les commander. Tes agents peuvent lire les notes de tes amis : n’invite que des gens de confiance.'),
-      button('Partager ce projet', 'equipe', async () => {
-        const name = await nickname('Partager ce projet', 'Partager', t.nickname);
-        if (!name) return;
-        await call('shareProject', p.id, name); await call('copyInvitation', p.id);
-        toast('Invitation copiée : envoie-la à tes amis.');
-      }, 'primary'),
-      button('J’ai une invitation', 'link', async () => {
-        const code = await promptBox('Rejoindre un ami', 'Invitation reçue', '', 'Continuer');
-        const name = code && await nickname('Rejoindre un ami', 'Rejoindre', t.nickname);
-        if (name) await call('joinTeam', p.id, code, name);
-      }), h('p.muted', {}, `Les notes que tes amis partagent s’ajouteront à celles de « ${p.name} ». Leurs fichiers, seulement si tu les récupères.`));
-    const line = { arret: 'Hors ligne', connexion: 'Connexion…', plein: 'Équipe complète : 5 amis à la fois.', absent: 'Le PC qui partage ce projet ne répond pas : BWO Vibe et le projet doivent y être ouverts. Tes changements partiront à son retour. Si le partage a été arrêté, demande une nouvelle invitation.', pret: t.mates.length ? '' : t.owner ? 'Aucun ami connecté pour l’instant.' : 'Connecté.' }[t.state];
-    fill(el, h('p.muted', { role: 'status', hidden: !line }, line), people(t.mates, (m, f) => (f.percent !== undefined ? h('small', {}, `${f.percent} %`) : button(f.got ? 'Récupérer à nouveau' : 'Récupérer', f.got ? 'check' : 'plus', async () => { if (await call('fetchShared', p.id, m.id, f.path)) toast('Ajouté à tes assets'); }, f.got ? 'ghost' : ''))),
+      button('Partager ce projet', 'equipe', () => call('shareProject', p.id), 'primary'),
+      t.invitations.map((i) => h('div.row.between', {}, h('div.who', {}, face(i), h('span', {}, `« ${i.name} », de ${i.from}`)), button('Rejoindre avec ce projet', 'link', () => call('joinTeam', p.id, i.id)))),
+      t.invitations.length > 0 && h('p.muted', {}, `Les notes que tes amis partagent s’ajouteront à celles de « ${p.name} ». Leurs fichiers, seulement si tu les récupères.`));
+    const line = { arret: 'Hors ligne', connexion: 'Connexion…', plein: 'Équipe complète : 5 amis à la fois.', absent: 'Le PC qui partage ce projet ne répond pas : BWO Vibe et le projet doivent y être ouverts. Tes changements partiront à son retour.', pret: t.mates.length ? '' : t.owner ? 'Aucun ami connecté pour l’instant.' : 'Connecté.' }[t.state];
+    const remove = (m) => t.owner && button('', 'x', async () => { if (await confirmBox(`Retirer ${m.name} ?`, 'Cette personne ne reçoit plus rien et ne voit plus tes agents. Elle garde ce qu’elle a déjà reçu.', 'Retirer')) await call('removeFriend', p.id, m.id); }, 'ghost tiny', { title: `Retirer ${m.name} de l’équipe` });
+    const typing = document.activeElement === input;
+    fill(el, h('p.muted', { role: 'status', hidden: !line }, line), people(t.mates, (m, f) => (f.percent !== undefined ? h('small', {}, `${f.percent} %`) : button(f.got ? 'Récupérer à nouveau' : 'Récupérer', f.got ? 'check' : 'plus', async () => { if (await call('fetchShared', p.id, m.id, f.path)) toast('Ajouté à tes assets'); }, f.got ? 'ghost' : '')), remove),
+      t.away.map((m) => h('div.row.between', {}, h('div.who', {}, face(m), h('strong', {}, m.name), h('small.muted', {}, m.joined ? 'Hors ligne' : `Invité (@${m.handle}), pas encore accepté`)), remove(m))),
+      t.owner && h('section.mate', {}, h('h3', {}, 'Inviter un ami'), invite, h('small', {}, 'Il doit d’abord ouvrir BWO Vibe et se connecter avec Discord. Garde ce projet ouvert pour que tes amis reçoivent les changements.')),
       h('section.mate', {}, h('h3', {}, 'Tu partages'), !t.notes.length && !t.files.length && h('p.muted', {}, 'Rien pour l’instant.'),
         t.notes.map((n) => sharedRow(n.replace(/\.md$/, ''), 'notes', 'Note écrite ensemble', button('', 'x', () => call('chooseShared', p.id, 'notes', n, false), 'ghost tiny', { title: `Ne plus partager ${n}` }))),
         t.files.map((f) => sharedRow(f.path.split('/').pop(), f.kind, weight(f.size), button('', 'x', () => call('chooseShared', p.id, 'files', f.path, false), 'ghost tiny', { title: `Ne plus partager ${f.path}` }))),
         h('div.row', {}, button('Choisir des fichiers', 'assets', () => { go(p.id, 'assets'); toast('Survole un asset et clique sur l’icône Équipe pour le partager.'); }), h('small', {}, 'Pour une note : panneau Notes.'))),
-      t.owner && h('p.muted', {}, 'Tes amis collent l’invitation dans leur app : panneau Équipe, « J’ai une invitation ». Garde ce projet ouvert pour qu’ils reçoivent les changements.'),
-      h('div.row', {}, t.owner && button('Copier l’invitation', 'link', async () => { await call('copyInvitation', p.id); toast('Invitation copiée'); }, 'primary'),
-        button(t.owner ? 'Arrêter le partage' : 'Quitter l’équipe', 'x', async () => {
-          if (await confirmBox(t.owner ? 'Arrêter le partage ?' : 'Quitter l’équipe ?', t.owner ? 'L’invitation ne marche plus et tes amis ne reçoivent plus rien. Chacun garde ce qu’il a déjà reçu.' : 'Tu gardes ce que tu as déjà reçu. Pour revenir, il te faudra l’invitation.', t.owner ? 'Arrêter' : 'Quitter')) await call('leaveTeam', p.id);
-        })));
+      h('div.row', {}, button(t.owner ? 'Arrêter le partage' : 'Quitter l’équipe', 'x', async () => {
+        if (await confirmBox(t.owner ? 'Arrêter le partage ?' : 'Quitter l’équipe ?', t.owner ? 'L’équipe disparaît et tes amis ne reçoivent plus rien. Chacun garde ce qu’il a déjà reçu.' : 'Tu gardes ce que tu as déjà reçu. Pour revenir, il faudra une nouvelle invitation.', t.owner ? 'Arrêter' : 'Quitter')) await call('leaveTeam', p.id);
+      })));
+    if (typing) input.focus();
   };
   load();
   return { update: (type) => { if (type === 'team') load(); } };

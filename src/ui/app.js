@@ -1,4 +1,4 @@
-import { h, fill, icon, button, call, toast, modal, confirmBox, promptBox, menu, cube, ago, fileUrl } from './util.js';
+import { h, fill, icon, button, call, toast, modal, confirmBox, promptBox, menu, cube, ago, fileUrl, face } from './util.js';
 import * as agentsUI from './agents.js';
 import { mountAssets, mountAtelier, mountLibrary } from './assets.js';
 import { mountGame, mountMap, mountNotes, mountTeam, mountHistory } from './game.js';
@@ -7,7 +7,7 @@ import { MODELS } from './models.js';
 import { NEWS } from './news.js';
 import { mountGuide } from './guide.js';
 
-export const S = { projects: [], presets: [], accounts: [], settings: {}, tools: {}, roles: {}, jobs: {}, open: [], current: null, section: 'agents', panel: null, holders: {}, reviews: {}, update: { state: 'aucune' } };
+export const S = { projects: [], presets: [], accounts: [], settings: {}, tools: {}, roles: {}, jobs: {}, open: [], current: null, section: 'agents', panel: null, holders: {}, reviews: {}, update: { state: 'aucune' }, profile: { user: null, invitations: [] } };
 const SECTIONS = { agents: ['Agents', 'agents'], atelier: ['Atelier', 'atelier'], assets: ['Assets', 'assets'], jeu: ['Mon jeu', 'jeu'], carte: ['Carte', 'carte'] };
 const PANELS = { biblio: ['Bibliothèque', 'biblio', mountLibrary], notes: ['Notes', 'notes', mountNotes], equipe: ['Équipe', 'equipe', mountTeam], historique: ['Historique', 'historique', mountHistory] };
 const MOUNT = { agents: agentsUI.mount, atelier: mountAtelier, assets: mountAssets, jeu: mountGame, carte: mountMap };
@@ -54,7 +54,7 @@ function onUpdate(u) {
 let topKey = '';
 function drawTopbar() {
   // Rebuilt only when needed: a tab replaced under the mouse misses its click.
-  const key = JSON.stringify([S.current, S.panel, S.update.state, installSoon, S.open.map((id) => { const panes = agentsUI.panesOf(id); return [id, S.projects.find((x) => x.id === id).name, panes.some((x) => x.state === 'working'), panes.filter((x) => x.state === 'waiting').length + (S.reviews[id] ?? 0)]; })]);
+  const key = JSON.stringify([S.profile.user, S.current, S.panel, S.update.state, installSoon, S.open.map((id) => { const panes = agentsUI.panesOf(id); return [id, S.projects.find((x) => x.id === id).name, panes.some((x) => x.state === 'working'), panes.filter((x) => x.state === 'waiting').length + (S.reviews[id] ?? 0)]; })]);
   if (key === topKey) return;
   topKey = key;
   const tabs = S.open.map((id) => {
@@ -65,21 +65,22 @@ function drawTopbar() {
       h('button', { onclick: () => go(id) }, cube(id, 22), h('span', {}, p.name), panes.some((x) => x.state === 'working') && h('i.pulse', { title: 'Un agent travaille' }), waiting > 0 && h('b.count', { title: 'En attente de toi' }, String(waiting))),
       button('', 'x', () => shut(id), 'ghost tiny', { title: `Fermer ${p.name}` }));
   });
+  const { user } = S.profile;
   fill(topbar, 
-    h('div.tabs', {}, h('div.tab', { class: S.current ? '' : 'on' }, h('button', { onclick: () => go(null) }, icon('home'), h('span', {}, 'Accueil'))), tabs, button('', 'plus', newProject, 'ghost', { title: 'Nouveau projet' })),
+    user && h('div.tabs', {}, h('div.tab', { class: S.current ? '' : 'on' }, h('button', { onclick: () => go(null) }, icon('home'), h('span', {}, 'Accueil'))), tabs, button('', 'plus', newProject, 'ghost', { title: 'Nouveau projet' })),
     h('div.drag'), loading,
     S.update.state !== 'aucune' && button(installSoon ? 'Bientôt installée' : 'Mettre à jour', 'upload', installUpdate, 'primary', { disabled: installSoon, title: installSoon ? 'L’app redémarre dès la fin du téléchargement' : `Installer la version ${S.update.version} et redémarrer` }),
-    h('button.search', { onclick: palette }, icon('search'), h('span', {}, 'Aller à…'), h('kbd', {}, 'Ctrl K')),
-    S.current && h('div.row.tight', {}, Object.entries(PANELS).map(([k, [label, ic]]) => button(label, ic, () => togglePanel(k), `ghost ${S.panel === k ? 'on' : ''}`.trim(), { title: label }))),
-    button('', 'reglages', settings, 'ghost', { title: 'Réglages' }),
+    user && h('button.search', { onclick: palette }, icon('search'), h('span', {}, 'Aller à…'), h('kbd', {}, 'Ctrl K')),
+    user && S.current && h('div.row.tight', {}, Object.entries(PANELS).map(([k, [label, ic]]) => button(label, ic, () => togglePanel(k), `ghost ${S.panel === k ? 'on' : ''}`.trim(), { title: label }))),
+    user && button('', 'reglages', settings, 'ghost', { title: 'Réglages' }),
   );
 }
 
 export function draw() {
   view?.destroy?.(); view = null;
   drawTopbar();
-  const p = project();
-  if (!p) { aside.hidden = true; panelView?.destroy?.(); panelView = null; S.panel = null; view = home(); return; }
+  const p = S.profile.user && project();
+  if (!p) { aside.hidden = true; panelView?.destroy?.(); panelView = null; S.panel = null; view = S.profile.user ? home() : welcome(); return; }
   const body = h('div.body');
   fill(main, h('div.head', {},
     h('div.head-left', { id: 'head-left' }),
@@ -143,10 +144,53 @@ async function countReviews(id) {
   if (nav && S.current === id) { nav.querySelector('.count')?.remove(); if (n) nav.append(h('b.count', {}, String(n))); }
 }
 
+// --- Account --------------------------------------------------------------------------------------
+/** Before anything else: the account, made with Discord. */
+function welcome() {
+  const state = h('p.muted', { role: 'status' });
+  const go1 = button('Continuer avec Discord', 'link', async () => { await call('connect'); state.textContent = 'Accepte dans ton navigateur, puis reviens ici. Rien ne s’ouvre, ou tu as annulé ? Clique à nouveau.'; }, 'primary big');
+  fill(main, h('div.empty', {}, brand('big'), h('h2', {}, 'Connecte-toi avec Discord'),
+    h('p', {}, 'Ton compte BWO Vibe se crée tout seul, avec ton pseudo et ta photo Discord. Il sert à faire des jeux avec tes amis.'),
+    go1, state, h('p', {}, h('small', {}, 'Discord te demandera aussi l’autorisation d’ajouter ton compte à des serveurs, pour une prochaine fonction. BWO Vibe ne voit ni ton e-mail, ni tes messages, ni ton mot de passe.'))));
+  return {};
+}
+let newsShown = false;
+async function start() {
+  Object.assign(S, await call('init'));
+  drawLoading();
+  draw();
+  if (S.newsAfter === undefined || newsShown || !S.profile.user) return;
+  newsShown = true;
+  news(NEWS.slice(0, Math.max(1, NEWS.findIndex((n) => n.version === S.newsAfter))));
+}
+function onProfile(d) {
+  const { user, invitations } = S.profile;
+  S.profile = d;
+  if (user?.id !== d.user?.id) { document.querySelectorAll('dialog').forEach((x) => x.remove()); return start(); }
+  if (S.current || JSON.stringify([user, invitations]) === JSON.stringify([d.user, d.invitations])) return;
+  draw();
+}
+/** An invitation: a new project follows it, or one that exists, from its Team panel. */
+const invitation = (i) => h('div.row.between', {}, h('div.who', {}, face(i, 32), h('div', {}, h('strong', {}, i.joined ? `Tu fais partie de l’équipe de « ${i.name} »` : `${i.from} t’invite à faire « ${i.name} »`), h('small.muted', {}, ' Un projet est créé ici pour le suivre. Tu as déjà le jeu ? Rejoins-le depuis le panneau Équipe de ton projet.'))),
+  h('div.row', {}, button('Refuser', 'x', () => call('refuseInvitation', i.id), 'ghost'), button('Accepter', 'check', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const p = await call('createProject', i.name);
+      await openProject(p.id);
+      await call('joinTeam', p.id, i.id);
+      if (S.panel !== 'equipe') togglePanel('equipe');
+    } finally { b.disabled = false; }
+  }, 'primary')));
+
+/** In the settings. */
+const account = (close) => h('div', {}, h('h3', {}, 'Compte'), h('div.accounts', {}, h('div.who', {}, face(S.profile.user, 40), h('div', {}, h('strong', {}, S.profile.user.name), h('small', {}, `@${S.profile.user.handle}`))),
+  h('div.row', {}, button('Se déconnecter', null, async () => { if (await confirmBox('Se déconnecter ?', 'Les projets ouverts se ferment. Tes jeux, tes agents et tes équipes restent là pour ta prochaine connexion.', 'Se déconnecter', false)) { await call('disconnect'); close(); } }),
+    button('Supprimer mon compte', 'trash', async () => { if (await confirmBox('Supprimer ton compte ?', 'Ton pseudo, ta photo et l’accès à Discord sont effacés du serveur, et tu quittes toutes tes équipes : celles que tu partages s’arrêtent pour tout le monde. Tes jeux restent sur ton PC.', 'Supprimer')) { await call('eraseAccount'); close(); } }, 'ghost'))));
+
 // --- Home ---------------------------------------------------------------------------------------
 let guided = false; // the guide was skipped or is over
 function home() {
-  if (!S.projects.length && !guided) return mountGuide(main, { brand, addProject, skip: () => { guided = true; draw(); }, start: async (name, text) => {
+  if (!S.projects.length && !guided && !S.profile.invitations.length) return mountGuide(main, { brand, addProject, skip: () => { guided = true; draw(); }, start: async (name, text) => {
     const p = await call('createProject', name);
     S.projects = await call('projects');
     await openProject(p.id);
@@ -159,7 +203,8 @@ function home() {
   ].filter(Boolean);
   const web = (label, key) => h('button.link', { onclick: () => call('link', key) }, label);
   fill(main, h('div.home', {},
-    h('div.row.between', {}, brand('big'), h('div.row.links', {}, web('Documentation', 'doc'), h('button.link', { onclick: () => news(NEWS) }, 'Nouveautés'), web('buildwithorigin.fr', 'site'))),
+    h('div.row.between', {}, brand('big'), h('div.row.links', {}, web('Documentation', 'doc'), h('button.link', { onclick: () => news(NEWS) }, 'Nouveautés'), web('buildwithorigin.fr', 'site'), h('button.link.who', { onclick: settings, title: 'Ton compte' }, face(S.profile.user), S.profile.user.name))),
+    S.profile.invitations.length > 0 && h('section.notice', {}, S.profile.invitations.map(invitation)),
     h('div.row.between', {}, h('h2', {}, 'Projets'), h('div.row', {}, button('Ouvrir un dossier', 'folder', addProject), button('Nouveau projet', 'plus', newProject, 'primary'))),
     missing.length > 0 && h('section.notice', {}, h('h2', {}, 'Il manque des outils'), missing.map(([n, why, key]) => h('div.row.between', {}, h('div', {}, h('strong', {}, n), h('span.muted', {}, ` ${why}`)), button('Installer', 'upload', async (e) => { const b = e.currentTarget; b.disabled = true; try { S.tools = await call('installTool', key); draw(); } finally { b.disabled = false; } }))), button('Vérifier à nouveau', 'redo', async () => { S.tools = await call('detectTools'); draw(); })),
     S.tools.rojo && !S.tools.rojoPlugin && h('section.notice', {}, h('div.row.between', {}, h('div', {}, h('strong', {}, 'Plugin Rojo absent de Studio'), h('span.muted', {}, ' Il reçoit le code dans Studio.')), button('Installer le plugin', 'plus', async () => { S.tools = await call('installRojoPlugin'); toast('Plugin installé. Redémarre Roblox Studio.'); draw(); }))),
@@ -262,6 +307,7 @@ function settings() {
     const tool = (name, v, link) => h('div.row.between', {}, h('span', {}, name), v ? h('small.path', { title: String(v) }, v === true ? 'Installé' : v) : link ? button('Installer', 'link', () => call('link', link)) : h('small.bad', {}, 'Introuvable'));
     return [h('h2', {}, 'Réglages'),
       h('label', {}, 'Dossier des nouveaux projets', h('div.row', {}, dir, button('Changer', 'folder', async () => { const d = await call('pickFolder'); if (d) dir.textContent = s.projectsDir = d; }))),
+      account(close), // not first: the dialog opens on its first button
       h('label', {}, 'Modèle pour le code, la 3D et les effets', select(MODELS, s.model, (v) => { s.model = v; })),
       h('label', {}, 'Modèle pour les images, les interfaces et la charte', select(MODELS, s.visualModel, (v) => { s.visualModel = v; })),
       accounts(s),
@@ -315,6 +361,7 @@ window.bwo.on((type, d) => {
   if (type === 'holder') S.holders[d.projectId] = d.holder;
   if (type === 'draw') return thumbnail(fileUrl(d.from, d.asset, Date.now()), d.kind).then((data) => window.bwo.call('drawn', d.id, data));
   if (type === 'projects') return call('projects').then((l) => { S.projects = l; if (!S.current) draw(); });
+  if (type === 'profile') return onProfile(d);
   if (type === 'phone') return reloadPhone?.();
   if (type === 'opened') return S.open.includes(d.projectId) || join(d.projectId);
   if (type === 'update') return onUpdate(d);
@@ -323,7 +370,4 @@ window.bwo.on((type, d) => {
   if (d.projectId === S.current) { view?.update?.(type, d); panelView?.update?.(type, d); }
 });
 
-Object.assign(S, await call('init'));
-drawLoading();
-draw();
-if (S.newsAfter !== undefined) news(NEWS.slice(0, Math.max(1, NEWS.findIndex((n) => n.version === S.newsAfter))));
+await start();

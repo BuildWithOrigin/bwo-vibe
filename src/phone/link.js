@@ -1,7 +1,7 @@
 // The encrypted channel between a phone and the PC, the same file on both sides. The relay in the middle only sees noise.
 const text = new TextEncoder();
-const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-const unb64 = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
+export const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+export const unb64 = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
 
 export const SECRET = /^[\w-]{43}$/;
 export const newSecret = () => b64(crypto.getRandomValues(new Uint8Array(32)));

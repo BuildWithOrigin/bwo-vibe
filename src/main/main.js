@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, powerSaveBlocker, protocol, shell } from 'electron';
+import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, nativeTheme, powerMonitor, powerSaveBlocker, protocol, safeStorage, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +8,8 @@ import { Agents, CHATGPT } from './agents.js';
 import { codexReady } from './codex.js';
 import { createAccountDir, accountStatus, signIn, signOut } from './accounts.js';
 import { History } from './history.js';
-import { startServer } from './server.js';
+import { startServer, serverInfo } from './server.js';
+import { Profile } from './profile.js';
 import { Phones, phoneCommands } from './phone.js';
 import { Teams } from './team.js';
 import { listNotes, readNote, createNote, writeNote } from './notes.js';
@@ -41,7 +42,7 @@ const RELAY = process.env.BWO_RELAY ?? 'https://bwo-vibe.bwo-vibe-relay.workers.
 // Window buttons, in the colours of style.css.
 const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, sombre: { color: '#14100d', symbolColor: '#b09f91', height: 44 } };
 
-let win, projects, agents, history, phones, teams, push, awake, newsAfter, leaving = false;
+let win, projects, agents, history, phones, teams, profile, signedIn, push, awake, newsAfter, leaving = false;
 const limits = new Map(); // Claude account id -> end of its usage limit (ms)
 const drawings = new Map(); // asked of the window: id -> its answer
 const open = new Map(); // project id -> folder watcher
@@ -67,6 +68,13 @@ function attention(pane, title, body, section = 'assets') {
   n.show();
 }
 
+/** Opens a place in a Studio window of its own. */
+async function openWindow(target) {
+  if (target.startsWith('roblox-studio:')) return shell.openExternal(target);
+  const err = await shell.openPath(target);
+  if (err) throw new Error(err);
+}
+
 function watch(project) {
   let timer;
   const w = fs.watch(project.dir, { recursive: true }, (_e, file) => {
@@ -89,7 +97,7 @@ function closeProject(id) {
 async function gameStatus(id) {
   const project = projects.get(id);
   const studios = await st.listStudios();
-  const linked = st.studioFor(project, studios);
+  const linked = await st.findStudio(project, studios);
   return { studios: studios.map((s) => ({ key: st.placeKey(s), name: s.name, mode: s.mode })), linked: linked && { key: st.placeKey(linked), name: linked.name, mode: linked.mode }, place: project.place ?? null, rojo: st.rojoStatus(id), holder: agents.holder(id) };
 }
 
@@ -158,9 +166,29 @@ function setPhone(secret) {
   if (secret) phones.start(secret); else phones.stop();
 }
 
+const profileView = () => ({ user: profile.user, invitations: teams.waiting() });
+/** The account was read again, or someone signed in or out. Phones only reach a PC whose user has an account. */
+function onProfile() {
+  teams.sync();
+  emit('profile', profileView());
+  if (signedIn === !!profile.user) return;
+  signedIn = !!profile.user;
+  if (!signedIn) phones.stop(); else if (projects.state.phone) setPhone(projects.state.phone);
+}
+async function leaveAccount(action, leave) {
+  if (!mayLeave(action)) return;
+  await leave();
+  for (const id of [...open.keys()]) closeProject(id);
+  win.loadURL(PAGE);
+}
+const WITHOUT_ACCOUNT = new Set(['init', 'connect', 'link', 'checkUpdate', 'installUpdate']);
+
 /** Everything the interface can ask for. */
 const api = {
-  init: async () => ({ projects: projects.list(), presets: projects.state.presets, accounts: projects.state.accounts, settings: projects.state.settings, tools: await detectTools(), roles: ROLES, jobs: KIND_JOBS, version: app.getVersion(), newsAfter, update }),
+  init: async () => ({ projects: projects.list(), presets: projects.state.presets, accounts: projects.state.accounts, settings: projects.state.settings, tools: await detectTools(), roles: ROLES, jobs: KIND_JOBS, version: app.getVersion(), newsAfter, update, profile: profileView() }),
+  connect: () => profile.connect(),
+  disconnect: () => leaveAccount('Se déconnecter', () => profile.signOut()),
+  eraseAccount: () => leaveAccount('Supprimer ton compte', () => profile.erase()),
   detectTools: () => detectTools(true),
   link: (key) => { if (Object.hasOwn(LINKS, key)) return shell.openExternal(LINKS[key]); },
   copy: (text) => clipboard.writeText(String(text)),
@@ -218,7 +246,7 @@ const api = {
   drawn: (id, data) => { drawings.get(id)?.(data); },
   addProject: async () => { const dir = await api.pickFolder(); return dir && projects.add(dir); },
   renameProject: (id, name) => { name = String(name).trim().slice(0, 80); if (name) projects.update(id, { name }); },
-  forgetProject: (id) => { closeProject(id); teams.leave(id); projects.forget(id); },
+  forgetProject: async (id) => { closeProject(id); await teams.leave(id).catch(() => {}); projects.forget(id); },
   revealProject: (id) => shell.openPath(projects.get(id).dir),
   openProject: (id) => {
     const project = projects.get(id);
@@ -353,16 +381,18 @@ const api = {
   writeNote: (id, name, text, before) => writeNote(projects.get(id), name, text, before),
 
   team: (id) => teams.status(id),
-  shareProject: (id, nickname) => teams.share(id, nickname),
-  joinTeam: (id, code, nickname) => teams.join(id, code, nickname),
+  shareProject: (id) => teams.share(id),
+  invite: (id, handle) => teams.invite(id, handle),
+  removeFriend: (id, who) => teams.remove(id, who),
+  joinTeam: (id, team) => teams.join(id, team),
+  refuseInvitation: async (team) => { await profile.ask(profile.team(team) ? 'quitter' : 'repondre', { team, yes: false }); },
   leaveTeam: (id) => teams.leave(id),
   chooseShared: (id, what, name, on) => teams.choose(id, what, name, on),
   fetchShared: (id, from, rel) => teams.fetch(id, from, rel),
-  copyInvitation: (id) => clipboard.writeText(teams.invitation(id)),
 
   game: gameStatus,
   linkPlace: (id, key) => { projects.update(id, { place: key ?? undefined }); return gameStatus(id); },
-  openPlace: async (id) => { const file = await st.placeFile(projects.get(id)); const err = await shell.openPath(file); if (err) throw new Error(err); return path.basename(file); },
+  openPlace: async (id) => { const file = await st.placeFile(projects.get(id)); await openWindow(file); return path.basename(file); },
   rojoStart: (id) => { st.rojoStart(projects.get(id), () => emit('game', { projectId: id })); },
   rojoStop: (id) => st.rojoStop(id),
   installTool,
@@ -425,24 +455,33 @@ else {
       if (tools.git) history.snapshot(project, `${pane.name}${pane.mission ? ` : ${pane.mission}` : ''}`).catch(() => {});
     });
     push = new Push(projects);
-    teams = new Teams({ relay: RELAY, projects, agents, emit, add: (id, file, kind, from) => api.copyInto(id, file, kind, from) });
+    profile = new Profile({
+      relay: RELAY, projects, port: () => serverInfo.port, browse: (url) => shell.openExternal(url), changed: onProfile,
+      safe: { seal: (text) => safeStorage.encryptString(text).toString('base64'), open: (text) => safeStorage.decryptString(Buffer.from(text, 'base64')) },
+    });
+    signedIn = !!profile.user;
+    teams = new Teams({ relay: RELAY, projects, agents, emit, profile, add: (id, file, kind, from) => api.copyInto(id, file, kind, from) });
     phones = new Phones({
       relay: RELAY, agents, push, here: () => !!win?.isFocused() && powerMonitor.getSystemIdleTime() < 60,
       commands: phoneCommands({ version: app.getVersion(), projects, agents, api, push, gamePicture, savePhoto, team: (id) => teams.status(id), picture: (project, a) => picture(project, a, (rel, kind) => draw(project.id, rel, kind)), open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
       onState: (s) => emit('phone', s), onJoin: () => emit('toast', { text: 'Un téléphone est connecté à BWO Vibe.' }),
     });
     await detectTools();
-    await startServer(agents.byToken, (pane, event, input) => agents.hook(pane, event, input), makeToolset({ projects, agents, changed, attention }));
+    await startServer(agents.byToken, (pane, event, input) => agents.hook(pane, event, input), makeToolset({ projects, agents, changed, attention, openWindow }),
+      (code) => profile.finish(code).then(() => { win?.show(); win?.focus(); }));
     protocol.handle('bwo', handler(appRoot, projects, theme));
     ipcMain.handle('call', async (e, name, args) => {
       if (e.senderFrame?.url !== PAGE || e.senderFrame !== win.webContents.mainFrame) return { error: 'Interdit' };
       if (!Object.hasOwn(api, name)) return { error: `Fonction inconnue : ${name}` };
+      if (!profile.user && !WITHOUT_ACCOUNT.has(name)) return { error: 'Connecte-toi avec Discord.' };
       try { return { value: await api[name](...args) }; } catch (err) { return { error: err.message }; }
     });
     createWindow();
-    if (projects.state.phone) setPhone(projects.state.phone);
+    if (signedIn && projects.state.phone) setPhone(projects.state.phone);
+    profile.refresh(0);
+    win.on('focus', () => profile.refresh()); // invitations, and who is on the teams
     watchUpdates((u) => emit('update', u));
   }).catch((e) => { dialog.showErrorBox('BWO Vibe n’a pas pu démarrer', e.stack ?? String(e)); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => { phones?.stop(); teams?.stop(); agents?.stopAll(); st.stopAll(); });
+  app.on('will-quit', () => { profile?.stop(); phones?.stop(); teams?.stop(); agents?.stopAll(); st.stopAll(); });
 }

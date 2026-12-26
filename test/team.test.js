@@ -7,6 +7,8 @@ import { Projects } from '../src/main/projects.js';
 import { Teams } from '../src/main/team.js';
 import { Guest } from '../src/main/room.js';
 import { merge, writeNote } from '../src/main/notes.js';
+import { Profile } from '../src/main/profile.js';
+import { fakeAccounts } from './fake-accounts.js';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bwo-')));
 const template = path.join(import.meta.dirname, '../template');
@@ -67,24 +69,35 @@ const until = async (what, test) => { for (let i = 0; i < 400; i++) { if (test()
 
 test('team: notes follow each other through cuts and collisions; a friend sees the agents and nothing more', async (t) => {
   fakeRelay(t);
-  const pc = (game, panes = []) => {
+  const server = fakeAccounts(t);
+  const pc = async (who, game, panes = []) => {
     const projects = new Projects(tmp(), tmp(), template), project = projects.create(game), said = [];
-    const added = [], teams = new Teams({ add: (_id, f, kind, from) => { added.push([path.basename(f), kind, from, fs.readFileSync(f)]); return 'ok'; }, relay: 'http://relais', projects, agents: { list: () => panes }, emit: (type, p) => { if (type === 'toast') said.push(p.text); teams.forward(type, p); } });
+    // Signs in through the browser, as Electron would open it.
+    const browse = async (url) => { const { searchParams } = new URL((await fetch(url, { redirect: 'manual' })).headers.get('location')); await profile.finish((await fetch(`${server.url}/compte/retour?code=${who}&state=${searchParams.get('state')}`)).headers.get('location').split('/').pop()); };
+    const profile = new Profile({ relay: server.url, projects, browse, port: () => 5000, safe: { seal: (x) => `scellé ${x}`, open: (x) => x.slice(7) }, changed: () => teams.sync() });
+    t.after(() => profile.stop());
+    const added = [], teams = new Teams({ add: (_id, f, kind, from) => { added.push([path.basename(f), kind, from, fs.readFileSync(f)]); return 'ok'; }, profile, relay: 'http://relais', projects, agents: { list: () => panes }, emit: (type, p) => { if (type === 'toast') said.push(p.text); teams.forward(type, p); } });
     t.after(() => teams.stop());
     const file = (n) => path.join(project.dir, 'notes', n);
-    return { added, share: (what, n, on = true) => teams.choose(project.id, what, n, on), id: project.id, project, projects, teams, said, status: () => teams.status(project.id), read: (n) => (fs.existsSync(file(n)) ? fs.readFileSync(file(n), 'utf8') : undefined),
+    await profile.connect(); teams.open(project.id);
+    return { profile, added, share: (what, n, on = true) => teams.choose(project.id, what, n, on), id: project.id, project, projects, teams, said, status: () => teams.status(project.id), read: (n) => (fs.existsSync(file(n)) ? fs.readFileSync(file(n), 'utf8') : undefined),
       write: (n, text) => { fs.writeFileSync(file(n), text); teams.forward('files', { projectId: project.id }); } };
   };
   const agent = { type: 'claude', name: 'Codeur', state: 'working', mission: 'Coffre', activity: 'Lit x', sessionId: 'SECRET' };
-  const a = pc('Jeu A', [agent, { type: 'terminal', name: 'Terminal' }]), b = pc('Jeu B'), c = pc('Jeu C');
+  const [a, b, c, d] = await Promise.all([pc('ana', 'Jeu A', [agent, { type: 'terminal', name: 'Terminal' }]), pc('bob', 'Jeu B'), pc('zoe', 'Jeu C'), pc('max', 'Jeu D')]);
   a.write('prix.md', 'bois 50\nfer 400'); a.write('CLAUDE.md', 'règles de a'); b.write('b.md', 'de b'); b.write('AGENTS.override.md', 'piège');
 
-  assert.throws(() => b.teams.join(b.id, 'A'.repeat(43), 'Bob')); // a phone's code is not an invitation
-  assert.throws(() => a.teams.share(a.id, ' '));
-  a.teams.share(a.id, 'Ana');
-  const code = a.teams.invitation(a.id);
-  b.teams.join(b.id, code, 'Bob'); c.teams.join(c.id, `Voici : ${code}\n`, 'Cléo');
-  assert.throws(() => b.teams.invitation(b.id));
+  a.project.team = { owner: true, secret: 'x'.repeat(43), notes: { 'ancien.md': true } }; // a team of 0.9.0: closed, its choices kept
+  assert.deepEqual([a.status().shared, a.status().before], [false, true]);
+  await a.teams.share(a.id);
+  const team = a.project.team.id;
+  assert.deepEqual(a.project.team.notes, { 'ancien.md': true });
+  await assert.rejects(b.teams.join(b.id, team)); // not invited
+  for (const x of ['bob', 'zoe', 'max']) await a.teams.invite(a.id, x);
+  for (const x of [b, c, d]) { await x.profile.refresh(0); assert.deepEqual(x.status().invitations.map((i) => [i.id, i.name, i.from]), [[team, 'Jeu A', 'Ana']]); }
+  await b.teams.join(b.id, team); await c.teams.join(c.id, team);
+  await assert.rejects(b.teams.invite(b.id, 'max'));
+  const { secret } = a.profile.team(team);
   assert.throws(() => a.share('notes', 'CLAUDE.md'));
   a.write('privé.md', 'à moi'); a.write('même.md', 'secret de a'); b.write('même.md', 'texte de b');
   a.share('notes', 'prix.md'); a.share('notes', 'idee.md'); b.share('notes', 'b.md'); b.share('notes', 'même.md');
@@ -117,9 +130,10 @@ test('team: notes follow each other through cuts and collisions; a friend sees t
   b.share('files', 'art/videos/film.mp4', false);
   await until('le film retiré', () => !files(c, 'Bob').length);
   await until('les présents', () => a.status().mates.length === 2 && c.status().mates.length === 2);
-  assert.deepEqual(b.status().mates.find((m) => m.name === 'Ana'), { id: 'hote', name: 'Ana', files: [], panes: [{ name: 'Codeur', state: 'working', mission: 'Coffre', activity: 'Lit x' }] });
+  assert.deepEqual(b.status().mates.find((m) => m.name === 'Ana'), { id: a.profile.user.id, name: 'Ana', avatar: a.profile.user.avatar, files: [], panes: [{ name: 'Codeur', state: 'working', mission: 'Coffre', activity: 'Lit x' }] });
   assert.equal(a.said.filter((s) => s.includes('a rejoint')).length, 2);
-  assert.ok(!JSON.stringify(a.status()).includes(code.slice(7)));
+  const hidden = [secret, ...a.profile.team(team).people.map((p) => p.key).filter(Boolean)]; assert.equal(hidden.length, 3);
+  for (const x of [a, b, c]) assert.ok(!hidden.some((h) => JSON.stringify(x.status()).includes(h)));
 
   // Both write at once, in different places.
   a.write('prix.md', 'bois 60\nfer 400'); b.write('prix.md', 'bois 50\nfer 400\nor 900');
@@ -132,17 +146,33 @@ test('team: notes follow each other through cuts and collisions; a friend sees t
   a.teams.open(a.id);
   await until('le retour', () => [a, b, c].every((x) => x.read('prix.md') === 'bois 70\nfer 400\nor 950'));
 
-  // What the invitation opens, asked for directly.
+  // Someone who has the room's secret, but is not on the team: nothing opens.
   const thief = new Guest('http://relais');
   thief.joined = () => {}; thief.told = () => {};
   t.after(() => thief.stop());
-  thief.start(code.slice(7));
+  thief.start(secret);
   await until('connexion', () => thief.link);
-  for (const [call, ...args] of [['start', a.id, 'code', 'x'], ['init'], ['constructor'], ['note', 'CLAUDE.md'], ['note', 'privé.md'], ['piece', 'hote', 'notes/privé.md', '', 0], ['piece', bob, 'art/videos/film.mp4', version, 0], ['piece', bob, 'art/images/non.png', version, 0], ['piece', 'personne', 'x', '', 0], ['note', '../default.project.md'], ['write', 'claude.local.md', 'x', null], ['write', '..\\x.md', 'x', null], ['write', 'gros.md', 'x'.repeat(6e5), null]]) await assert.rejects(thief.ask(call, ...args), undefined, `${call} ${args[0]}`);
+  for (const [call, ...args] of [['me', { name: 'Bob' }], ['me', { name: 'Bob' }, 'faux'], ['note', 'prix.md'], ['write', 'prix.md', 'x', null], ['piece', a.profile.user.id, 'x', '', 0]]) await assert.rejects(thief.ask(call, ...args), /fais pas partie/, call);
+  // A member, asking directly: only what was chosen. The name comes from the account, whatever is said.
+  await d.profile.ask('repondre', { team, yes: true }); await a.profile.refresh(0);
+  await thief.ask('me', { id: a.profile.user.id, name: 'Ana' }, d.profile.team(team).key);
+  assert.ok(a.status().mates.some((m) => m.id === d.profile.user.id && m.name === 'Max'));
+  for (const [call, ...args] of [['start', a.id, 'code', 'x'], ['init'], ['constructor'], ['note', 'CLAUDE.md'], ['note', 'privé.md'], ['piece', a.profile.user.id, 'notes/privé.md', '', 0], ['piece', bob, 'art/videos/film.mp4', version, 0], ['piece', bob, 'art/images/non.png', version, 0], ['piece', 'personne', 'x', '', 0], ['note', '../default.project.md'], ['write', 'claude.local.md', 'x', null], ['write', '..\\x.md', 'x', null], ['write', 'gros.md', 'x'.repeat(6e5), null]]) await assert.rejects(thief.ask(call, ...args), undefined, `${call} ${args[0]}`);
   assert.equal(await thief.ask('write', 'prix.md', 'effacé', 'autre'), false);
 
+  // Put out of the team: the room moves, and the others follow.
+  await a.teams.remove(a.id, d.profile.user.id);
+  assert.notEqual(a.profile.team(team).secret, secret);
+  await until('le vieux secret ne mène plus nulle part', () => !thief.link);
+  for (const x of [b, c]) await x.profile.refresh(0);
+  await until('les autres suivent', () => a.status().mates.length === 2 && b.status().state === 'pret');
+  await d.teams.leave(d.id);
+  await a.teams.remove(a.id, c.profile.user.id); await c.profile.refresh(0);
+  assert.equal(c.status().shared, false); assert.ok(c.said.some((s) => s.includes('n’a plus d’équipe')));
+  await b.profile.refresh(0); await until('Bob revient', () => b.status().state === 'pret');
+
   // The owner ends it: everyone keeps a copy, and nothing more arrives.
-  a.teams.leave(a.id);
+  await a.teams.leave(a.id);
   assert.equal(a.status().shared, false);
   await until('fin', () => b.status().state !== 'pret' && !b.status().mates.length);
   a.write('prix.md', 'secret');

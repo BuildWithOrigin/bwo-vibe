@@ -106,8 +106,11 @@ export const weight = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes 
 /** A shared file, or a note. */
 export const sharedRow = (name, iconName, detail, ...actions) => h('div.mate-agent.mate-file', {}, icon(iconName), h('div', {}, h('strong', {}, name), detail && h('small', {}, detail)), actions);
 
-/** The friends on a project, what their agents do and the files they share. action (mate, file) -> its button */
-export const people = (mates, action = () => null) => mates.map((m) => h('section.mate', {}, h('h3', {}, m.name), !m.panes.length && h('p.muted', {}, 'Aucun agent sur ce projet.'),
+/** Someone's Discord picture. */
+export const face = (p, size = 24) => p.avatar && h('img.face', { src: p.avatar, alt: '', width: size, height: size, onerror: (e) => e.target.remove() });
+
+/** The friends on a project, what their agents do and the files they share. action (mate, file) -> its button ; more (mate) -> next to the name */
+export const people = (mates, action = () => null, more = () => null) => mates.map((m) => h('section.mate', {}, h('div.row.between', {}, h('h3.who', {}, face(m), m.name), more(m)), !m.panes.length && h('p.muted', {}, 'Aucun agent sur ce projet.'),
   m.panes.map((p) => h('div.mate-agent', { 'data-state': p.state }, h('i.dot'), h('div', {}, h('strong', {}, p.mission || p.name),
     h('small', {}, [p.mission && p.name, p.state === 'waiting' ? 'Attend une réponse' : (p.state === 'working' && p.activity) || STATES[p.state]].filter(Boolean).join(' · '))))),
   m.files.map((f) => sharedRow(f.path.split('/').pop(), f.kind, weight(f.size), action(m, f)))));

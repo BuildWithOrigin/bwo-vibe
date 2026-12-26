@@ -11,7 +11,7 @@ import { writeJson } from './store.js';
 import { serverInfo } from './server.js';
 import { ROLES, briefing } from './roles.js';
 import { studioTool, decide, FREE } from './guard.js';
-import { studioFor, listStudios } from './studio.js';
+import { studioFor, findStudio } from './studio.js';
 import { codexArgs } from './codex.js';
 import { agentEnv } from './accounts.js';
 import { limitOf, backAt, takeOver } from './limit.js';
@@ -21,7 +21,7 @@ const HOOKS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionReque
 const READY = ['done', 'interrupted', 'error']; // turn over: a message can be typed in
 const MODES = ['manual', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'];
 export const CHATGPT = 'chatgpt'; // this "model" starts Codex, which picks OpenAI's recommended model
-const QUIET_TOOLS = ['set_status', 'show_asset', 'request_review', 'list_assets', 'render_image', 'studio_capture'];
+const QUIET_TOOLS = ['set_status', 'show_asset', 'request_review', 'list_assets', 'render_image', 'studio_capture', 'open_studio'];
 
 /** Whether Codex currently has permission requests judged by its own reviewer rather than by the user. */
 const selfReviewed = (transcript) => { try { const t = fs.readFileSync(transcript, 'utf8'); return t.lastIndexOf('"approvals_reviewer":"auto_review"') > t.lastIndexOf('"approvals_reviewer":"user"'); } catch { return false; } };
@@ -42,6 +42,7 @@ export class Agents {
     Object.assign(this, { projects, runDir, emit, onDone });
     this.panes = new Map();
     this.holders = new Map(); // project id -> pane driving Studio
+    this.lines = new Map(); // project id -> panes waiting for it, the first one next
   }
 
   static view(p) {
@@ -53,7 +54,8 @@ export class Agents {
     const saved = this.projects.get(projectId).panes.filter((s) => !this.panes.has(s.id)).map((s) => ({ ...s, projectId, state: 'paused' }));
     return [...live, ...saved].map(Agents.view);
   }
-  holder(projectId) { const h = this.holders.get(projectId); return h ? { id: h.id, name: h.name } : null; }
+  /** Who drives the project's Studio, and who waits in line for it. */
+  holder(projectId) { const h = this.holders.get(projectId); return h ? { id: h.id, name: h.name, line: (this.lines.get(projectId) ?? []).map(({ id, name }) => ({ id, name })) } : null; }
   byToken = (token) => [...this.panes.values()].find((p) => p.token === token);
 
   #changed(p) { this.emit('pane', Agents.view(p)); }
@@ -247,7 +249,7 @@ export class Agents {
     this.emit('paneGone', { projectId, paneId });
   }
   /** Stops the project's agents but keeps them resumable. */
-  pause(projectId) { for (const p of [...this.panes.values()].filter((x) => x.projectId === projectId)) this.#pause(p); }
+  pause(projectId) { this.lines.delete(projectId); for (const p of [...this.panes.values()].filter((x) => x.projectId === projectId)) this.#pause(p); }
   #pause(p) {
     this.#stop(p);
     this.panes.delete(p.id);
@@ -264,13 +266,41 @@ export class Agents {
     this.#pause(p);
     return next;
   }
-  stopAll() { for (const p of this.panes.values()) if (p.pty) this.#stop(p); }
+  stopAll() { this.lines.clear(); for (const p of this.panes.values()) if (p.pty) this.#stop(p); }
   busy() { return [...this.panes.values()].filter((p) => p.pty && ['working', 'waiting'].includes(p.state)).length; }
 
+  #held(projectId) { this.emit('holder', { projectId, holder: this.holder(projectId) }); }
+  /** Gives Studio to this agent, or puts it in line. @returns what to tell it when it has to wait */
+  takeStudio(p) {
+    const h = this.holders.get(p.projectId);
+    if (h?.id === p.id) { p.called = false; return; }
+    if (!h) { this.holders.set(p.projectId, p); this.#held(p.projectId); return; }
+    if (!this.lines.has(p.projectId)) this.lines.set(p.projectId, []);
+    const line = this.lines.get(p.projectId);
+    if (!line.some((x) => x.id === p.id)) { line.push(p); this.#held(p.projectId); }
+    return `Studio est occupé par l’agent « ${h.name} ». Tu es n° ${line.findIndex((x) => x.id === p.id) + 1} dans la file d’attente. Avance sur ce qui ne demande pas Studio, puis TERMINE ton tour, sans réessayer en boucle : un message te préviendra quand Studio sera à toi.`;
+  }
+  /** The agent leaves Studio, or its place in line. The next one gets Studio. */
   release(p) {
+    const line = this.lines.get(p.projectId) ?? [], i = line.findIndex((x) => x.id === p.id);
+    if (i >= 0) { line.splice(i, 1); this.#held(p.projectId); }
     if (this.holders.get(p.projectId)?.id !== p.id) return;
-    this.holders.delete(p.projectId);
-    this.emit('holder', { projectId: p.projectId, holder: null });
+    p.called = false;
+    const next = line.shift();
+    if (next) this.holders.set(p.projectId, next); else this.holders.delete(p.projectId);
+    this.#held(p.projectId);
+    if (!next) return;
+    next.called = true; // it does not know yet: at work, it is told at the end of its turn
+    if (READY.includes(next.state) || next.over) this.#call(next);
+  }
+  #call(p) {
+    p.called = false;
+    this.deliver(p.projectId, p.id, 'Message de BWO Vibe : c’est ton tour, Roblox Studio t’est réservé. Reprends ce que tu voulais y faire. Il passera à l’agent suivant à la fin de ton tour.');
+  }
+  /** A finished turn gives Studio back, but keeps a place in line, or a Studio obtained without knowing it. */
+  #endTurn(p) {
+    if (this.holders.get(p.projectId)?.id !== p.id) return;
+    if (p.called) this.#call(p); else this.release(p);
   }
   freeStudio(projectId) { const h = this.holders.get(projectId); if (h) this.release(h); }
 
@@ -316,14 +346,14 @@ export class Agents {
         return;
       case 'SubagentStop':
         if (busy !== 'done') return;
-        this.release(p);
+        this.#endTurn(p);
         if (!p.asking.size) this.#set(p, { state: 'done', activity: '' });
         this.#flushSoon(p);
         return;
       case 'PermissionRequest': if (p.model === CHATGPT && selfReviewed(input?.transcript_path)) return; if (sub) p.asking.add(sub); this.#set(p, { state: 'waiting' }); return;
       case 'Notification':
         if (input?.notification_type === 'permission_prompt') this.#set(p, { state: 'waiting' });
-        else if (input?.notification_type === 'idle_prompt' && !p.asking.size && ['working', 'waiting'].includes(p.state)) { this.release(p); this.#set(p, { state: 'done', activity: '' }); }
+        else if (input?.notification_type === 'idle_prompt' && !p.asking.size && ['working', 'waiting'].includes(p.state)) { this.#set(p, { state: 'done', activity: '' }); this.#endTurn(p); }
         return;
       // Codex has no event for a turn that fails: its last sign is a failed request. If it tries again, the next one says so.
       case 'PostModelRequest':
@@ -333,7 +363,7 @@ export class Agents {
         return;
       case 'Stop': case 'StopFailure': {
         // A background subagent may still be using Studio; Claude stops again after it.
-        if (!input?.background_tasks?.some((t) => ['subagent', 'workflow', 'teammate'].includes(t.type))) this.release(p);
+        if (!input?.background_tasks?.some((t) => ['subagent', 'workflow', 'teammate'].includes(t.type))) { if (event === 'Stop') this.#endTurn(p); else this.release(p); }
         const limit = event === 'StopFailure' && p.model !== CHATGPT && input && await limitOf(input) || undefined;
         if (!this.panes.has(p.id)) return; // closed meanwhile
         if (!p.asking.size) this.#set(p, { state: event === 'Stop' ? 'done' : 'error', activity: event === 'Stop' ? '' : limit ? backAt(limit.until) : 'Arrêté par une erreur (voir le terminal)', limit });
@@ -359,13 +389,10 @@ export class Agents {
     const project = this.projects.get(p.projectId);
     const studioId = input.tool_input?.studio_id;
     // Asked again each time: the same window may have opened another game.
-    const linked = FREE.has(tool) ? null : studioFor(project, await listStudios());
+    const linked = FREE.has(tool) ? null : await findStudio(project);
     if (!p.pty) return refuse('Agent arrêté.');
-    const verdict = decide({ tool, studioId, linked, holder: this.holders.get(p.projectId), pane: p });
-    if (verdict.deny) return refuse(verdict.deny);
-    if (verdict.take && this.holders.get(p.projectId)?.id !== p.id) {
-      this.holders.set(p.projectId, p);
-      this.emit('holder', { projectId: p.projectId, holder: { id: p.id, name: p.name } });
-    }
+    const verdict = decide({ tool, studioId, linked });
+    const wait = verdict.deny ?? (verdict.take && this.takeStudio(p));
+    if (wait) return refuse(wait);
   }
 }

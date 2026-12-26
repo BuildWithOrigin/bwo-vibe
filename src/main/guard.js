@@ -12,13 +12,11 @@ export function studioTool(toolName, input) {
 }
 
 /**
- * @returns { deny: reason } | { take: boolean } — take: this agent now holds Studio.
+ * @returns { deny: reason } | { take: boolean } — take: this agent must hold Studio, or wait for it in line.
  */
-export function decide({ tool, studioId, linked, holder, pane }) {
+export function decide({ tool, studioId, linked }) {
   if (FREE.has(tool)) return { take: false };
-  if (!linked) return { deny: "Aucune place Roblox Studio ouverte n'est reliée à ce projet. Demande à l'utilisateur d'ouvrir sa place et de la relier dans l'onglet « Mon jeu », et continue sans Studio en attendant." };
+  if (!linked) return { deny: "Aucune place Roblox Studio ouverte n'est reliée à ce projet. Ouvre-la avec l'outil open_studio." };
   if (studioId !== linked.id) return { deny: `Ce studio_id n'est pas celui de ce projet. Utilise studio_id="${linked.id}" (${linked.name}).` };
-  if (READ.has(tool)) return { take: false };
-  if (holder && holder.id !== pane.id) return { deny: `Studio est occupé par l'agent « ${holder.name} ». Avance sur ce qui ne demande pas Studio et réessaie plus tard.` };
-  return { take: true };
+  return { take: !READ.has(tool) };
 }

@@ -48,6 +48,7 @@ ${ROLES[role]?.brief ?? ROLES.general.brief}
 - show_asset : montre un fichier terminé. request_review : demande l’avis de l’utilisateur sur un ou plusieurs fichiers, puis TERMINE ton tour ; sa réponse arrivera comme un nouveau message.
 - list_assets : ce qui existe déjà. Réutilise avant de recréer. Pour refaire un asset, réécris le même fichier : l’app garde les anciennes révisions.
 - render_image : transforme une page HTML/CSS/SVG du projet en PNG (miniatures, icônes, textures ; transparent possible).
+- open_studio : ouvre la fenêtre Roblox Studio de ce projet si besoin et donne son studio_id.
 - studio_capture : enregistre une capture de Roblox Studio comme image du projet.
 - publish_image : envoie une image VALIDÉE par l’utilisateur sur Roblox et renvoie son rbxassetid.
 
@@ -82,6 +83,6 @@ Les noms sont ceux de ParticleEmitter. shape sert à l’aperçu quand il n’y 
 Le code vit dans les fichiers, pas dans Studio : Rojo l’envoie dans Studio. Ne modifie jamais un script depuis Studio. En tête de chaque fichier de système, ajoute « --@systeme Catégorie / Nom » (Économie, Progression, Monde, Gameplay, Objets, Récompenses, Social, Boutique) : cela dessine la carte du jeu.
 
 ## Roblox Studio
-${studioName ? `La place de ce projet est « ${studioName} ».` : 'Aucune place Studio n’est encore reliée à ce projet : demande à l’utilisateur de l’ouvrir et de la relier dans l’onglet Mon jeu.'} N’utilise que son studio_id. Un seul agent pilote Studio à la fois : si l’app te répond que Studio est occupé, avance sur autre chose et réessaie plus tard. Ne publie jamais le jeu toi-même.
+${studioName ? `La place de ce projet est « ${studioName} ».` : 'La place de ce projet n’est pas ouverte : appelle open_studio avant de te servir de Studio.'} N’utilise que son studio_id : les autres fenêtres Studio sont à d’autres projets. Un seul agent du projet pilote Studio à la fois, chacun son tour : si Studio est occupé, l’app te met dans la file d’attente. Avance alors sur autre chose et termine ton tour, un message te préviendra. Fini avec Studio, termine ton tour sans traîner : c’est ce qui le rend au suivant. Ne publie jamais le jeu toi-même.
 `;
 }

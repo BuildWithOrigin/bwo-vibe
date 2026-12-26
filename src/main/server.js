@@ -24,8 +24,9 @@ const readBody = (req) => new Promise((resolve, reject) => {
  * @param findPane  token -> pane | undefined
  * @param onHook    (pane, eventName, input | null) -> hook output | undefined
  * @param toolset   [{ name, description, inputSchema, run(pane, args) }]
+ * @param signIn    (code) -> Promise, when the browser comes back from Discord
  */
-export function startServer(findPane, onHook, toolset) {
+export function startServer(findPane, onHook, toolset, signIn) {
   // Codex sends its events as calls to this tool, on a server of its own.
   const hookTool = [{ name: 'hook', description: 'Réservé à BWO Vibe.', inputSchema: { type: 'object' }, run: async (pane, { event, ...input }) => JSON.stringify((await onHook(pane, event, input)) ?? {}) }];
   const server = http.createServer(async (req, res) => {
@@ -37,6 +38,11 @@ export function startServer(findPane, onHook, toolset) {
       if (route === 'img' && req.method === 'GET' && served.has(key)) {
         res.writeHead(200, { 'content-type': 'image/png' });
         return fs.createReadStream(served.get(key)).on('error', () => res.destroy()).pipe(res);
+      }
+      if (route === 'compte' && req.method === 'GET' && signIn) {
+        const text = await signIn(key).then(() => 'C’est bon ! Tu peux fermer cette page et revenir dans BWO Vibe.', (e) => e.message);
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(`<!DOCTYPE html><html lang="fr"><title>BWO Vibe</title><body style="font:18px system-ui;display:grid;place-content:center;min-height:90vh;text-align:center">${text.replace(/[<&]/g, (c) => `&#${c.charCodeAt(0)};`)}</body></html>`);
       }
       const pane = findPane(key);
       if (!pane) return reply(404);

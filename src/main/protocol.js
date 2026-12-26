@@ -47,7 +47,7 @@ export function handler(appRoot, projects, theme) {
       const html = fs.readFileSync(file, 'utf8').replace('<html lang="fr"', `<html lang="fr" data-theme="${theme()}"`);
       const importmap = html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1].replaceAll('\r\n', '\n');
       const hash = createHash('sha256').update(importmap).digest('base64');
-      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': `default-src 'none'; script-src bwo://app 'sha256-${hash}'; style-src bwo://app 'unsafe-inline'; img-src bwo: blob: data:; media-src bwo:; connect-src bwo: blob: data:; frame-src bwo://projet; font-src bwo: data:` } });
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': `default-src 'none'; script-src bwo://app 'sha256-${hash}'; style-src bwo://app 'unsafe-inline'; img-src bwo: blob: data: https://cdn.discordapp.com; media-src bwo:; connect-src bwo: blob: data:; frame-src bwo://projet; font-src bwo: data:` } });
     } catch { return new Response('Introuvable', { status: 404 }); }
   };
 }

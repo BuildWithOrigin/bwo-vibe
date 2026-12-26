@@ -8,7 +8,7 @@ import { kindOf, listAssets, register, patch, isAccepted, restoreRevision } from
 import { readSystem } from '../src/main/map.js';
 import { decide, studioTool } from '../src/main/guard.js';
 import { Projects, slug } from '../src/main/projects.js';
-import { studioFor } from '../src/main/studio.js';
+import { studioFor, findStudio, windowOf, openStudio } from '../src/main/studio.js';
 import { History } from '../src/main/history.js';
 import { detectTools, run } from '../src/main/tools.js';
 import { ROLES, KIND_JOBS, briefing } from '../src/main/roles.js';
@@ -106,20 +106,19 @@ test('revisions, verdicts and published ids follow the content', () => {
   assert.throws(() => register(project, 'build/b.png', {}), /n'apparaît pas/);
 });
 
-test('studio guard: right place, one driver at a time', () => {
-  const pane = { id: 'a', name: 'A' }, linked = { id: 's1', name: 'Jeu' };
+test('studio guard: right place, reading never waits', () => {
+  const linked = { id: 's1', name: 'Jeu' };
   assert.equal(studioTool('mcp__Roblox_Studio__execute_luau'), 'execute_luau');
   assert.equal(studioTool('mcp__bwo__studio_capture'), null);
   assert.equal(studioTool('mcp__roblox__execute_luau', { studio_id: 's1' }), 'execute_luau');
   assert.equal(studioTool('mcp__bwo__studio_capture', { studio_id: 's1' }), null);
   assert.equal(studioTool('Bash'), null);
-  assert.ok(decide({ tool: 'execute_luau', studioId: 's1', linked: null, pane }).deny);
-  assert.ok(decide({ tool: 'execute_luau', studioId: 'autre', linked, pane }).deny);
-  assert.ok(decide({ tool: 'script_read', studioId: 'autre', linked, pane }).deny);
-  assert.ok(decide({ tool: 'execute_luau', studioId: 's1', linked, holder: { id: 'b', name: 'B' }, pane }).deny);
-  assert.deepEqual(decide({ tool: 'script_read', studioId: 's1', linked, holder: { id: 'b', name: 'B' }, pane }), { take: false });
-  assert.deepEqual(decide({ tool: 'execute_luau', studioId: 's1', linked, pane }), { take: true });
-  assert.deepEqual(decide({ tool: 'get_roblox_skill', linked: null, pane }), { take: false });
+  assert.ok(decide({ tool: 'execute_luau', studioId: 's1', linked: null }).deny);
+  assert.ok(decide({ tool: 'execute_luau', studioId: 'autre', linked }).deny);
+  assert.ok(decide({ tool: 'script_read', studioId: 'autre', linked }).deny);
+  assert.deepEqual(decide({ tool: 'script_read', studioId: 's1', linked }), { take: false });
+  assert.deepEqual(decide({ tool: 'execute_luau', studioId: 's1', linked }), { take: true });
+  assert.deepEqual(decide({ tool: 'get_roblox_skill', linked: null }), { take: false });
 });
 
 test('a new project gets its own folder, port and name; nothing is overwritten', () => {
@@ -266,4 +265,54 @@ test('ChatGPT: a failed request ends the turn unless it is tried again; subagent
   agents.holders.set(project.id, pane);
   await agents.hook(pane, 'PreToolUse', { turn_id: 'fille', tool_name: 'Bash', tool_input: {} }); assert.equal(pane.state, 'done');
   await agents.hook(pane, 'SubagentStop', { turn_id: 'fille' }); assert.equal(agents.holder(project.id), null);
+});
+
+test('Studio line: each agent in turn, told when it is its turn, and other projects apart', async (t) => {
+  const { Agents } = await import('../src/main/agents.js');
+  const projects = new Projects(tmp(), tmp(), template), project = projects.create('File'), other = projects.create('Autre');
+  const agents = new Agents(projects, tmp(), () => {}, () => {});
+  t.after(() => agents.panes.clear());
+  const make = (id, projectId = project.id) => {
+    const p = { id, projectId, type: 'claude', name: id, started: true, state: 'working', queue: [], asking: new Set(), got: [], pty: { write: (d) => p.got.push(d) } };
+    agents.panes.set(id, p);
+    return p;
+  };
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => make(id)), x = make('x', other.id);
+  const line = () => agents.holder(project.id)?.line.map((p) => p.id).join(''), told = (p) => /c’est ton tour/.test(p.got.join(''));
+  assert.equal(agents.takeStudio(a), undefined);
+  assert.equal(agents.takeStudio(x), undefined); // another project has its own window
+  assert.match(agents.takeStudio(b), /n° 1 /); assert.match(agents.takeStudio(c), /n° 2 /); assert.match(agents.takeStudio(d), /n° 3 /);
+  assert.match(agents.takeStudio(b), /n° 1 /); assert.equal(line(), 'bcd'); // asking again changes nothing
+  await agents.hook(b, 'Stop', {}); assert.equal(line(), 'bcd'); // waiting is done with the turn over
+  await agents.hook(a, 'Stop', {});
+  assert.equal(agents.holder(project.id).id, 'b'); assert.ok(told(b)); assert.ok(!told(c));
+  await agents.hook(b, 'UserPromptSubmit', {}); assert.equal(agents.takeStudio(b), undefined);
+  // c is still at work when Studio comes to it: its turn ends without giving Studio away, and it is told.
+  await agents.hook(b, 'Stop', {}); assert.equal(agents.holder(project.id).id, 'c'); assert.ok(!told(c));
+  await agents.hook(c, 'Stop', {}); assert.equal(agents.holder(project.id).id, 'c');
+  await new Promise((r) => { setTimeout(r, 600); }); assert.ok(told(c));
+  await agents.hook(c, 'UserPromptSubmit', {}); await agents.hook(c, 'Stop', {});
+  // d finds Studio by itself before the end of its turn: nothing to tell it.
+  assert.equal(agents.holder(project.id).id, 'd'); assert.equal(agents.takeStudio(d), undefined);
+  agents.takeStudio(a); agents.takeStudio(b);
+  await agents.hook(a, 'Interrupt', {}); assert.equal(line(), 'b'); // stopped by the user: out of the line
+  await agents.hook(d, 'Stop', {}); assert.ok(!told(d)); assert.equal(agents.holder(project.id).id, 'b');
+  agents.freeStudio(project.id); assert.equal(agents.holder(project.id), null);
+  assert.equal(agents.holder(other.id).id, 'x');
+});
+
+test('each project opens its own Studio window, once', async () => {
+  const projects = new Projects(tmp(), tmp(), template), p = projects.create('Mon Jeu'), opened = [];
+  assert.equal(windowOf(p), null); // never built: the user chooses
+  const file = path.join(p.dir, 'build', 'Mon-Jeu.rbxl');
+  fs.mkdirSync(path.dirname(file)); fs.writeFileSync(file, '');
+  assert.equal(windowOf(p), file);
+  assert.equal(windowOf({ ...p, place: 'place:9' }), null); // the local copy may be older than the published game
+  fs.writeFileSync(`${file}.lock`, ''); assert.equal(windowOf(p), null); fs.rmSync(`${file}.lock`);
+  const seen = { id: 's', name: 'Mon-Jeu.rbxl' }, find = async () => (opened.length ? seen : null), opts = { find, wait: 200, step: 5 };
+  const both = await Promise.all([1, 2].map(() => openStudio(p, async (f) => { await new Promise((r) => { setTimeout(r, 20); }); opened.push(f); }, opts)));
+  assert.deepEqual(both, [seen, seen]); assert.deepEqual(opened, [file]);
+  await findStudio(p, [{ id: 's', name: 'Mon Jeu (placeId: 9)', placeId: 9, universeId: 8 }]);
+  assert.equal(windowOf(p), 'roblox-studio:1+task:EditPlace+placeId:9+universeId:8');
+  assert.equal(windowOf({ ...p, place: 'place:7' }), null); // linked to another place since
 });
