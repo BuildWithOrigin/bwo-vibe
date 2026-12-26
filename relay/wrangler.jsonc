@@ -5,7 +5,7 @@
   "preview_urls": false,
   "build": { "command": "node build.mjs" },
   // The Discord application. Its secret and the key of what is kept are set apart: DISCORD_SECRET, STORE_KEY (README).
-  "vars": { "DISCORD_ID": "" },
+  "vars": { "DISCORD_ID": "1586331190057508876" },
   // The phone's page. Only /r/… and /compte/… run code: the rest is served for free.
   "assets": { "directory": "public", "run_worker_first": ["/r/*", "/compte/*"] },
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }] },
