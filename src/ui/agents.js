@@ -139,13 +139,13 @@ export function mount(body, p) {
     if (!el) return;
     const holds = S.holders[p.id]?.id === pane.id, rank = (S.holders[p.id]?.line ?? []).findIndex((x) => x.id === pane.id) + 1;
     // Rebuilt only when needed: a button replaced under the mouse misses its click.
-    const key = JSON.stringify([pane.state, pane.mission, pane.name, holds, rank, st.max, !!pane.lent, !!pane.limit]);
+    const key = JSON.stringify([pane.state, pane.mission, pane.name, holds, rank, st.max, !!pane.lent, !!pane.limit, pane.parent?.name]);
     if (el.key === key) { const a = el.querySelector('.activity'); a.title = pane.activity ?? ''; a.textContent = pane.activity || STATES[pane.state]; return; }
     el.key = key;
     if (pane.state !== 'done') st.seen.delete(pane.id);
     el.parentElement.dataset.state = pane.state;
     el.parentElement.classList.toggle('seen', st.seen.has(pane.id));
-    fill(el, h('i.dot'), h('strong', {}, pane.mission || pane.name), pane.mission && h('small', {}, pane.name), pane.account && h('small.account', { title: 'Compte Claude' }, S.accounts.find((a) => a.id === pane.account)?.name), h('span.activity', { title: pane.activity ?? '' }, pane.activity || STATES[pane.state]),
+    fill(el, h('i.dot'), h('strong', {}, pane.mission || pane.name), pane.mission && h('small', {}, pane.name), pane.parent && h('small.by', { title: `Ouvert par l’agent ${pane.parent.name}` }, `ouvert par ${pane.parent.name}`), pane.account && h('small.account', { title: 'Compte Claude' }, S.accounts.find((a) => a.id === pane.account)?.name), h('span.activity', { title: pane.activity ?? '' }, pane.activity || STATES[pane.state]),
       ['waiting', 'done', 'error'].includes(pane.state) && h('b.state', {}, pane.limit ? 'Limite atteinte' : STATES[pane.state]), pane.limit && button('Continuer avec…', 'redo', (e) => handOver(e.currentTarget, pane), 'tiny'), holds && h('b.state.studio', {}, 'Studio'), rank > 0 && h('b.state.studio', { title: 'File d’attente de Roblox Studio' }, `Attend Studio (n° ${rank})`),
       pane.lent && button('Sur le téléphone : reprendre ici', null, () => call('takeBack', pane.id), 'tiny'),
       button('', 'max', () => { st.max = st.max === pane.id ? null : pane.id; draw(); }, 'ghost tiny', { title: st.max === pane.id ? 'Réduire' : 'Agrandir' }),
@@ -164,7 +164,13 @@ export function mount(body, p) {
     const others = S.accounts.length ? [{ id: '', name: 'Compte principal' }, ...S.accounts].filter((a) => a.id !== (pane.account ?? '')) : [];
     menu(anchor, [...others.map((a) => to(`Le compte « ${a.name} »`, 'agents', a.id)), S.tools.codex && to('ChatGPT', 'agents', 'chatgpt'), ['Brancher un autre compte…', 'plus', settings]]);
   }
-  async function resume(pane) { dropTerm(pane.id); onPane(await call('resumeAgent', p.id, pane.id)); draw(); }
+  const resuming = new Set();
+  async function resume(...list) {
+    list = list.filter((x) => !resuming.has(x.id));
+    for (const x of list) resuming.add(x.id);
+    for (const x of list) try { dropTerm(x.id); onPane(await call('resumeAgent', p.id, x.id)); } catch { /* call() showed why; the others still start */ } finally { resuming.delete(x.id); }
+    if (list.length && S.current === p.id && S.section === 'agents') draw();
+  }
 
   // Session tabs, on the left of the project header.
   const left = document.getElementById('head-left');
@@ -188,7 +194,7 @@ export function mount(body, p) {
   const paused = panes.filter((x) => !x.live && x.type === 'claude');
   const cols = Math.ceil(Math.sqrt(shown.length));
   body.append(...[
-    paused.length > 1 && h('div.bar', {}, `${paused.length} agents en pause.`, button('Tout reprendre', 'play', async () => { for (const x of paused) { dropTerm(x.id); onPane(await call('resumeAgent', p.id, x.id)); } draw(); }, 'primary')),
+    paused.length > 1 && h('div.bar', {}, `${paused.length} agents en pause.`, button('Tout reprendre', 'play', (e) => { e.currentTarget.disabled = true; resume(...paused); }, 'primary')),
     st.broadcast && h('div.bar.warn', {}, icon('broadcast'), 'Ce que tu tapes part dans tous les terminaux de cette session.', button('Arrêter', null, () => { st.broadcast = false; draw(); })),
     h('div.grid', { style: { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` } }, shown.map((pane, i) => {
       const head = h('div.pane-head');

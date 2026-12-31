@@ -63,23 +63,51 @@ test('phone: a message never answers a question it was not written for', async (
   assert.equal(does.say('p1', 'plus tard', false), 'en attente');
   assert.throws(() => does.start(project.id, 'terminal', 'dir'));
   does.start(project.id, 'code', ' Fais un saut ');
-  assert.deepEqual([opened, started], [[project.id], [{ projectId: project.id, role: 'code', prompt: 'Fais un saut', model: undefined, account: undefined }]]);
+  assert.deepEqual([opened, started], [[project.id], [{ projectId: project.id, role: 'code', prompt: 'Fais un saut', model: undefined, account: undefined, mode: undefined }]]);
   assert.throws(() => does.start(project.id, 'code', 'x', { model: 'constructor' }));
 
   // The workshop only takes the photos the phone has sent.
   const photo = '.bwo/references/photo-1a.jpg';
   does.make(project.id, 'icone', ' Un dragon ', { variants: 2, refs: [photo] });
-  assert.deepEqual(made, [[project.id, { kind: 'icone', description: 'Un dragon', variants: 2, refs: [photo], model: undefined, account: undefined }]]);
+  assert.deepEqual(made, [[project.id, { kind: 'icone', description: 'Un dragon', variants: 2, refs: [photo], model: undefined, account: undefined, mode: undefined }]]);
   for (const [kind, refs] of [['constructor', []], ['icone', ['C:/secret.txt']], ['icone', ['.bwo/references/../../x.jpg']]]) assert.throws(() => does.make(project.id, kind, 'x', { refs }));
 
-  // Only what waits for an answer can be seen and judged.
+  // Only the project's own assets can be seen and judged.
   for (const f of ['a', 'b']) { fs.mkdirSync(path.join(project.dir, 'art/icones'), { recursive: true }); fs.writeFileSync(path.join(project.dir, `art/icones/${f}.png`), f); }
   register(project, 'art/icones/a.png', { status: 'review', question: 'Bien ?', agentId: 'p1' }); register(project, 'art/icones/b.png', {});
   assert.deepEqual(does.init().projects[0].reviews.map((a) => a.path), ['art/icones/a.png']);
   assert.equal(does.picture(project.id, 'art/icones/a.png'), 'art/icones/a.png');
-  for (const bad of ['art/icones/b.png', '../x.png', 'default.project.json']) { assert.throws(() => does.picture(project.id, bad)); assert.throws(() => does.verdict(project.id, bad, true)); }
+  for (const bad of ['art/icones/absent.png', '../x.png', 'default.project.json', '.bwo/assets.json']) { assert.throws(() => does.picture(project.id, bad)); assert.throws(() => does.verdict(project.id, bad, true)); }
   does.verdict(project.id, 'art/icones/a.png', 'oui', ' plus rouge ');
-  assert.deepEqual(judged, [[project.id, ['art/icones/a.png'], true, 'plus rouge']]);
+  assert.deepEqual(judged, [[project.id, ['art/icones/a.png'], true, 'plus rouge', {}]]);
+});
+
+test('phone: assets are read piece by piece, and nothing outside the project’s assets', async () => {
+  const projects = new Projects(tmp(), tmp(), template), project = projects.create('Morceaux'), calls = [], put = (rel, data) => { fs.mkdirSync(path.dirname(path.join(project.dir, rel)), { recursive: true }); fs.writeFileSync(path.join(project.dir, rel), data); };
+  const api = new Proxy({ hasChatgpt: () => false, game: async () => ({ linked: null }), saveSettings: (s) => Object.assign(projects.state.settings, s), savePresets: (l) => l, accounts: async () => [{ id: '', name: 'P', connected: true, org: 'secret' }] }, { get: (o, k) => o[k] ?? ((...a) => { calls.push([k, ...a]); return 0; }) });
+  const does = phoneCommands({ version: '1', projects, agents: { list: () => [], holder: () => null, panes: new Map() }, open: (id) => calls.push(['open', id]), api, push: { key: 'k' }, picture: (_p, a) => a.path, thumb: (_p, a) => a.path }), { id } = project;
+  const big = Buffer.alloc(2.5e6, 7); big[2e6] = 9;
+  put('art/modeles/a.glb', big); put('src/shared/vfx/e.json', JSON.stringify({ emitters: [{ previewTexture: 'build/t.png' }] })); put('build/t.png', 't'); put('build/autre.png', 'x');
+  const parts = []; for (let at = 0; at !== null;) { const p = does.piece(id, 'art/modeles/a.glb', at); assert.equal(p.size, big.length); parts.push(Buffer.from(p.data, 'base64')); at = p.next; }
+  assert.equal(parts.length, 3); assert.ok(Buffer.concat(parts).equals(big));
+  assert.equal(Buffer.from(does.piece(id, 'build/t.png', 0).data, 'base64').toString(), 't'); // an effect's own picture
+  assert.deepEqual(does.piece(id, 'art/modeles/a.glb', 9e9).next, null);
+  for (const bad of ['build/autre.png', '../x.glb', path.join(project.dir, '..', 'x.glb'), 'default.project.json', '.bwo/assets.json', '.env', undefined, { a: 1 }]) for (const f of ['piece', 'picture', 'thumb', 'verdict', 'deleteAsset', 'seenAsset', 'publishAsset', 'restoreRevision']) assert.throws(() => does[f](id, bad, 0), `${f} ${bad}`);
+  put('art/modeles/lourd.glb', ''); fs.truncateSync(path.join(project.dir, 'art/modeles/lourd.glb'), 41e6);
+  assert.throws(() => does.piece(id, 'art/modeles/lourd.glb', 0), /Trop lourd/);
+  assert.throws(() => does.thumb(id, 'art/modeles/a.glb', 'absente'), /Révision/);
+
+  calls.length = 0;
+  does.verdictAll(id, ['art/modeles/a.glb'], 'reject', ' non ', { 'art/modeles/a.glb': 'vu', autre: 'x', __proto__: null }); does.verdict(id, 'art/modeles/a.glb', true, '', 'faux'); does.deleteAsset(id, 'art/modeles/a.glb');
+  assert.deepEqual(calls.filter(([k]) => k !== 'open'), [['verdict', id, ['art/modeles/a.glb'], 'reject', 'non', { 'art/modeles/a.glb': 'vu' }], ['verdict', id, ['art/modeles/a.glb'], true, '', {}], ['deleteAsset', id, 'art/modeles/a.glb']]);
+  assert.throws(() => does.verdictAll(id, 'art/modeles/a.glb', true)); assert.throws(() => does.verdictAll(id, [], true));
+  await assert.rejects(does.linkPlace(id, 'C:/x.rbxl')); await does.linkPlace(id, null); await does.linkPlace(id, 'place:12');
+  assert.throws(() => does.start(id, 'code', 'x', { mode: 'toString' })); assert.throws(() => does.settings({ account: 'inconnu' })); assert.throws(() => does.settings({ model: 'x' }));
+  const changed = does.settings({ mode: 'plan', projectsDir: 'C:/' }); assert.equal(changed.mode, 'plan'); assert.notEqual(projects.state.settings.projectsDir, 'C:/');
+  assert.deepEqual(does.savePresets([{ name: ' A ', counts: { code: 2, constructor: 1, vfx: 99 }, accounts: { code: 'inconnu' } }, {}]), [{ name: 'A', counts: { code: 2 }, accounts: {} }]);
+  assert.equal(JSON.stringify(await does.accounts()).includes('secret'), false);
+  for (const never of ['desktop', 'setDesktop', 'setPhone', 'signIn', 'eraseAccount', 'exportAsset', 'readText']) assert.equal(Object.hasOwn(does, never), false);
+  const init = does.init(); assert.equal(init.api, 2); assert.doesNotMatch(JSON.stringify(init), /secret/); assert.deepEqual([init.projects[0].sync, init.projects[0].shared, init.spawn, init.agentApp], [false, false, true, true]);
 });
 
 test('usage limit: told apart from other errors, with its end; the task goes on without the tools’ output', async () => {

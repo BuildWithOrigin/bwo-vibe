@@ -122,7 +122,7 @@ class Friend extends Guest {
   #mates = []; #remote; #busy = false; #again = false; #done;
   #refused = new Set(); // told once
   /** @param file where the texts last seen on the owner's PC are kept: they tell who changed what */
-  constructor(relay, ctx, file) { super(relay); this.ctx = ctx; this.file = file; this.base = readJson(file, {}); }
+  constructor(relay, ctx, file) { super(relay); this.ctx = ctx; this.file = file; try { this.base = readJson(file, {}); } catch { this.base = {}; } }
   changed() {
     if (this.state === 'absent') this.ctx?.refresh(300000); // away, or the secret has changed
     this.ctx?.redraw();
@@ -182,7 +182,7 @@ class Friend extends Guest {
     if (kept === null && !this.#refused.has(name)) { this.#refused.add(name); this.ctx.say(`La note « ${name.replace(/\.md$/, '')} » n’est pas suivie sur le PC qui partage ce projet : elle n’arrive pas aux autres.`); }
     // false: it has just changed there, and the news of it starts this again.
   }
-  #keep(name, text) { if (this.base[name] !== text) { this.base[name] = text; writeJson(this.file, this.base); } }
+  #keep(name, text) { if (this.base[name] !== text) { this.base[name] = text; try { writeJson(this.file, this.base); } catch { /* with the next one */ } } }
 }
 
 /** The shared projects. Each is live while it is open in the app. */

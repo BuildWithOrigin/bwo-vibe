@@ -3,9 +3,11 @@
 L'application Windows d'[Origin](https://www.buildwithorigin.fr) pour créer des jeux Roblox avec plusieurs agents Claude Code ou ChatGPT.
 
 - **Agents** : une équipe de Claude Code et de ChatGPT (Codex), chacun dans son terminal, avec un rôle (codeur, artiste 3D, VFX, graphiste, interfaces, miniatures, testeur). Claude fait le code, la 3D et les effets ; ChatGPT fait les images, les interfaces et la charte graphique. Tout se change dans les réglages, où tu peux aussi brancher plusieurs comptes Claude : chaque agent travaille sur le sien.
-- **Atelier et assets** : commande une charte graphique, une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, valide-le ou demande de le refaire.
+- **Atelier et assets** : commande une charte graphique, une miniature, un modèle 3D, un effet ou une interface, regarde le résultat, puis accepte-le, fais-le refaire, refuse-le ou supprime-le.
 - **Mon jeu** : relie Roblox Studio (une fenêtre par projet, les agents y passent chacun leur tour), envoie le code dans Studio à chaque fichier enregistré, lance un test, lis la console, vois les statistiques du jeu publié (joueurs, visites, avis).
-- **Téléphone** : scanne un code dans les réglages, puis lance des agents, commande des créations, valide-les, écris tes notes et vois ton jeu d’où tu veux. Il te prévient quand un agent a besoin de toi. Le PC reste allumé, avec l’app ouverte.
+- **Téléphone** : une app web à installer sur l’écran d’accueil. Scanne un code dans les réglages, puis fais presque tout ce que tu fais sur le PC : agents, validations, jeu et synchro, assets, notes, historique, équipe. Il te prévient quand un agent a besoin de toi. Le PC reste allumé, avec l’app ouverte.
+- **Agents autonomes** : un agent peut ouvrir d’autres agents, Claude ou ChatGPT, et utiliser l’app comme toi dans son projet, selon ses permissions. Publier une image sur Roblox demande toujours ta validation. Les deux se coupent dans les réglages.
+- **Claude Desktop** : une fois l’accès activé dans les réglages, il pilote BWO Vibe et voit tous tes projets.
 - **Compte** : l’app s’ouvre avec un compte, créé en se connectant avec Discord (pseudo et photo).
 - **Équipe** : invite tes amis sur un projet avec leur pseudo Discord. Tu choisis les notes et les fichiers (images, vidéos, sons, modèles 3D) que tu partages, et chacun voit ce que font les agents des autres. Le code n’est pas partagé, et le projet doit être ouvert sur le PC qui le partage.
 - **Carte, notes, historique** : la structure du jeu, tes documents, et un retour en arrière possible.

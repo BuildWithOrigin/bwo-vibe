@@ -23,10 +23,11 @@ const readBody = (req) => new Promise((resolve, reject) => {
 /**
  * @param findPane  token -> pane | undefined
  * @param onHook    (pane, eventName, input | null) -> hook output | undefined
- * @param toolset   [{ name, description, inputSchema, run(pane, args) }]
+ * @param toolset   [{ name, description, inputSchema, annotations, run(pane, args), on() -> false while the user has turned it off }]
  * @param signIn    (code) -> Promise, when the browser comes back from Discord
+ * @param desktop   { allows(key, bridge's process) -> boolean, tools() } for Claude Desktop, see desktop.js
  */
-export function startServer(findPane, onHook, toolset, signIn) {
+export function startServer(findPane, onHook, toolset, signIn, desktop) {
   // Codex sends its events as calls to this tool, on a server of its own.
   const hookTool = [{ name: 'hook', description: 'Réservé à BWO Vibe.', inputSchema: { type: 'object' }, run: async (pane, { event, ...input }) => JSON.stringify((await onHook(pane, event, input)) ?? {}) }];
   const server = http.createServer(async (req, res) => {
@@ -44,22 +45,28 @@ export function startServer(findPane, onHook, toolset, signIn) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return res.end(`<!DOCTYPE html><html lang="fr"><title>BWO Vibe</title><body style="font:18px system-ui;display:grid;place-content:center;min-height:90vh;text-align:center">${text.replace(/[<&]/g, (c) => `&#${c.charCodeAt(0)};`)}</body></html>`);
       }
-      const pane = findPane(key);
-      if (!pane) return reply(404);
+      const guest = route === 'desktop' && !!desktop?.allows(/^Bearer (.+)$/.exec(req.headers.authorization)?.[1], Number(req.headers['x-pont']));
+      if (route === 'desktop' && !guest) return reply(401);
+      const pane = guest ? null : findPane(key);
+      if (!pane && !guest) return reply(404);
       if (req.method !== 'POST') return reply(405);
       const body = await readBody(req);
-      if (route === 'hook') return reply(200, (await onHook(pane, event, body)) ?? {});
-      const list = { mcp: toolset, hooks: hookTool }[route];
+      if (route === 'hook') try { return reply(200, (await onHook(pane, event, body)) ?? {}); } catch (e) {
+        if (event !== 'PreToolUse') throw e;
+        return reply(200, { hookSpecificOutput: { hookEventName: event, permissionDecision: 'deny', permissionDecisionReason: `BWO Vibe n’a pas pu vérifier cet appel : ${e.message}` } }); // never let through unchecked
+      }
+      const list = guest ? desktop.tools() : { mcp: toolset, hooks: hookTool }[route];
       if (!list || !body) return reply(400);
       if (body.id === undefined) return reply(202);
       const ok = (result) => reply(200, { jsonrpc: '2.0', id: body.id, result });
       if (body.method === 'initialize') return ok({ protocolVersion: body.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'bwo', version: '1' } });
       if (body.method === 'ping') return ok({});
-      if (body.method === 'tools/list') return ok({ tools: list.map(({ run, ...t }) => t) });
+      if (body.method === 'tools/list') return ok({ tools: list.filter((t) => t.on?.() !== false).map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })) });
       if (body.method === 'tools/call') {
         const tool = list.find((t) => t.name === body.params?.name);
         try {
           if (!tool) throw new Error('Outil inconnu');
+          if (tool.on?.() === false) throw new Error('L’utilisateur ne laisse pas les agents se servir de l’app (réglage coupé).');
           return ok({ content: [{ type: 'text', text: String(await tool.run(pane, body.params.arguments ?? {})) }] });
         } catch (e) { return ok({ content: [{ type: 'text', text: e.message }], isError: true }); }
       }

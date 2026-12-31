@@ -1,19 +1,38 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** An antivirus, a backup or another program may hold a file for a moment: a few tries, about half a second in all. */
+function insist(fn, again) { for (let i = 0; ; i++) try { return fn(); } catch (e) { if (i === 5 || !again(e)) throw e; pause(20 * 2 ** i); } }
+const held = (e) => ['EPERM', 'EBUSY', 'EACCES'].includes(e.code);
+
 export function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-  fs.renameSync(tmp, file);
+  insist(() => fs.writeFileSync(tmp, JSON.stringify(data, null, 2)), held);
+  insist(() => fs.renameSync(tmp, file), held);
 }
 
+let tell = () => {};
+/** @param fn (file, copy) -> void: a damaged file was set aside */
+export const onDamaged = (fn) => { tell = fn; };
+
+/** `fallback` only when there is no file yet. One that cannot be read throws: taken for empty, it would be erased by the next save. */
 export function readJson(file, fallback) {
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return fallback; }
-  try { return JSON.parse(text.replace(/^\uFEFF/, '')); } catch {
+  const damaged = () => new SyntaxError('JSON');
+  try {
+    return insist(() => {
+      const value = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+      if (!value || typeof value !== 'object' || Array.isArray(value) !== Array.isArray(fallback)) throw damaged();
+      return value;
+    }, (e) => e.code !== 'ENOENT'); // damaged: perhaps being written
+  } catch (e) {
+    if (e.code === 'ENOENT') return fallback;
+    if (!(e instanceof SyntaxError)) throw new Error(`Impossible de lire ${file} (${e.code ?? e.message}). Un autre programme le bloque peut-être : réessaie dans un instant.`);
     // Never overwrite an unreadable file: set it aside.
-    fs.renameSync(file, `${file}.illisible-${Date.now()}`);
+    const copy = `${file}.illisible-${Date.now()}`;
+    insist(() => fs.renameSync(file, copy), held);
+    tell(file, copy);
     return fallback;
   }
 }

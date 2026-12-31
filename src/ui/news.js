@@ -1,5 +1,13 @@
 // What each version changes, for its users. The newest first; a release without its entry fails the tests.
 export const NEWS = [
+  { version: '0.12.0', items: [
+    'Le téléphone fait presque tout ce que fait le PC : reconnecter et relier le jeu, synchroniser le code, lancer un test, lire la console, gérer les assets, l’historique, la carte et l’équipe. Tu peux l’installer comme une app.',
+    'Pendant une validation, tu peux aussi refuser ou supprimer une création, ou répondre à tout un lot. L’app passe ensuite à la suivante, et la liste garde sa place même avec beaucoup de créations.',
+    'Mon jeu a un bouton « Reconnecter » et dit clairement ce qui bloque : Studio fermé, place changée ou synchro arrêtée.',
+    'Un agent peut ouvrir d’autres agents, Claude ou ChatGPT, et reçoit leur compte rendu.',
+    'Les agents peuvent utiliser l’app comme toi, dans leur projet. Leurs actions sont notées dans l’Historique. Tu peux couper les deux dans les réglages.',
+    'Claude Desktop peut aussi piloter BWO Vibe : à activer dans les réglages.',
+  ] },
   { version: '0.11.0', items: [
     'Mon jeu affiche les statistiques de ton jeu publié : joueurs en ligne, visites, avis et favoris. Tes agents peuvent les lire pour te proposer des améliorations.',
   ] },

@@ -1,0 +1,35 @@
+{
+ "name": "BWO Vibe",
+ "short_name": "BWO Vibe",
+ "description": "Tes agents, tes créations et ton jeu Roblox, depuis ton téléphone.",
+ "lang": "fr",
+ "dir": "ltr",
+ "display": "standalone",
+ "orientation": "any",
+ "background_color": "#14100d",
+ "theme_color": "#1d1814",
+ "categories": [
+  "developer",
+  "productivity"
+ ],
+ "icons": [
+  {
+   "src": "icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "icon.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "icon-maskable.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}

@@ -38,6 +38,19 @@ export function nextAccount(list, current, limits, now = Date.now()) {
   return list.find((a) => a.id !== current && a.connected && !(limits.get(a.id) > now) && !(a.email && a.email === me?.email && a.org === me.org));
 }
 
+/** The last words of an agent, from Claude Code's transcript or Codex's. */
+export function lastSaid(transcript) {
+  for (const l of tail(transcript, 512e3).reverse()) {
+    if (!l.includes('"assistant"')) continue;
+    let e; try { e = JSON.parse(l); } catch { continue; } // cut at the start of the tail
+    const m = e.type === 'assistant' ? e.message : e.type === 'response_item' && e.payload?.type === 'message' && e.payload.role === 'assistant' ? e.payload : null;
+    if (!m || e.isSidechain) continue;
+    const text = (typeof m.content === 'string' ? m.content : (m.content ?? []).filter((b) => b.type === 'text' || b.type === 'output_text').map((b) => b.text).join('\n')).trim();
+    if (text) return text;
+  }
+  return '';
+}
+
 /** Kept short: Windows refuses command lines over 32,767 characters, quotes counting double. The request that hands an agent's task over: what was said, without the tools' output. */
 export function takeOver(transcript, waiting = [], max = 9000) {
   const said = [];

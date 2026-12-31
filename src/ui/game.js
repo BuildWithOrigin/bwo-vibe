@@ -4,10 +4,18 @@ import { S, go } from './app.js';
 // --- My game: Studio, code sync, tests, publishing ---------------------------------------------------------
 export function mountGame(body, p) {
   fill(document.getElementById('head-left'));
-  let g = null, dead = false, timer, log = '', stats, statsOf, statsAt = 0; // stats: undefined while asking, null when not published
-  const root = h('div.scroll.game');
+  let g = null, dead = false, timer, asked = 0, fail = '', stats, statsOf, statsAt = 0, unseen = 0; // stats: undefined while asking, null when not published ; unseen: since when the sync gets no news from an open Studio
+  const doing = new Set(), parts = new Map(); // the actions under way ; name -> { key, el }
+  const log = h('pre', { hidden: true, tabindex: '0', 'aria-label': 'Console du jeu' }), root = h('div.scroll.game'), wait = h('p.muted'), test = h('div.test'), testBox = h('section.box', {}, h('h2', {}, 'Tester'), test, log); // the console never leaves its place, else it forgets where it was scrolled
   body.append(root);
-  const refresh = async () => { clearTimeout(timer); try { g = await window.bwo.call('game', p.id); } catch { /* next round */ } if (dead) return; paint(); readStats(); timer = setTimeout(refresh, 5000); };
+  const refresh = async () => {
+    clearTimeout(timer);
+    const n = ++asked;
+    try { const got = await window.bwo.call('game', p.id); if (n === asked) { g = got; fail = ''; } } catch (e) { if (n === asked) fail = e.message; }
+    if (dead || n !== asked) return;
+    paint(); readStats();
+    timer = setTimeout(refresh, 5000);
+  };
   /** Once a minute, and at once when another place is linked. */
   async function readStats() {
     const of = g && `${g.place} ${g.linked?.key}`;
@@ -18,30 +26,64 @@ export function mountGame(body, p) {
     if (dead || of !== statsOf) return;
     stats = got; paint();
   }
-  const act = (fn) => async (e) => { const b = e.target.closest('button'); b.disabled = true; try { await fn(); await refresh(); } finally { b.disabled = false; } };
-  let shown = '';
+  /** A button that stays off while its action runs, however often the page is drawn again. */
+  const action = (label, ic, fn, cls = '', props = {}, name = label) => button(doing.has(name) ? 'Un instant…' : label, ic, async () => {
+    if (doing.has(name)) return;
+    doing.add(name); paint();
+    try { await fn(); await refresh(); } finally { doing.delete(name); paint(); }
+  }, cls, { ...props, disabled: doing.has(name) || props.disabled });
+  /** A box, drawn again only when what it shows changes: the page and the console stay where they were scrolled. */
+  function part(name, key, build) {
+    key = JSON.stringify([key, [...doing]]);
+    const old = parts.get(name);
+    if (old?.key === key) return;
+    const el = build();
+    if (!old) root.append(el); else if (old.el !== el) old.el.replaceWith(el);
+    parts.set(name, { key, el });
+  }
+  const tag = (text, cls = '') => h('b.tag.inline', { class: cls }, text);
+  async function reconnect() {
+    const got = await call('reconnectGame', p.id);
+    if (dead) return;
+    unseen = 0;
+    toast(got.linked ? `Relié à ${got.linked.name}` : got.studios.length ? 'Studio répond, mais la place de ce projet n’y est pas : relie-la dans la liste.' : 'Aucune place ouverte dans Studio : ouvre la tienne, puis réessaie.', !got.linked);
+  }
   function paint() {
-    const key = JSON.stringify([g, stats === undefined, stats]) + log;
-    if (!g || key === shown) return;
-    shown = key;
-    const playing = g.linked?.mode === 'Play';
+    if (dead) return;
+    if (!g) { wait.textContent = fail ? `Lecture impossible : ${fail}. Nouvel essai dans quelques secondes.` : 'Recherche de Roblox Studio…'; if (!wait.isConnected) root.append(wait); return; }
+    wait.remove();
+    unseen = g.sync.state === 'on' && g.linked && !g.sync.places?.length && !g.sync.error ? unseen || Date.now() : 0;
+    const stuck = !!unseen && Date.now() - unseen > 15000, playing = g.linked?.mode === 'Play';
+    part('studio', [g.studios, g.linked, g.place, g.holder, fail, S.tools.studio], () => studioBox(playing));
+    part('stats', [stats === undefined, stats], statsBox);
+    part('code', [g.sync, stuck, S.tools.studio], () => codeBox(stuck));
+    part('test', [playing, !!g.linked], () => {
+      const off = { disabled: !g.linked };
+      fill(test, !g.linked && h('p.muted', {}, 'Ta place doit d’abord être reliée, ci-dessus.'), h('div.row', {}, action(playing ? 'Arrêter le test' : 'Lancer le test', playing ? 'stop' : 'play', () => call('play', p.id, !playing), 'primary', off, 'test'), action('Capturer l’écran', 'camera', async () => { await call('capture', p.id); toast('Capture ajoutée aux Assets'); }, '', off),
+        action('Lire la console', 'terminal', async () => { log.textContent = await call('console', p.id) || 'Console vide.'; log.hidden = false; log.scrollTop = log.scrollHeight; }, '', off)));
+      return testBox;
+    });
+    part('publish', 0, () => h('section.box', {}, h('h2', {}, 'Publier'), h('ol', {}, h('li', {}, 'Dans Studio : File › Publish to Roblox. BWO Vibe ne publie jamais le jeu à ta place.'), h('li', {}, 'Ajoute ensuite ta miniature et ton icône sur la page du jeu. ', h('button.link', { onclick: () => { (S.filters ??= {})[p.id] = { kind: 'miniature', status: '', open: null, q: '' }; go(p.id, 'assets'); } }, 'Voir les miniatures'))), button('Ouvrir le tableau de bord Roblox', 'link', () => call('link', 'creator'))));
+  }
+  function studioBox(playing) {
     const others = g.studios.filter((s) => s.key !== g.linked?.key);
-    fill(root, 
-      h('section.box', {}, h('div.row.between', {}, h('h2', {}, h('i.dot', { class: g.linked ? 'ok' : '' }), 'Roblox Studio'), h('div.row', {}, button('Ouvrir dans Studio', 'jeu', act(async () => {
-          // Once published, the game lives on Roblox: the local file may be older.
-          if (g.place?.startsWith('place:') && !await confirmBox('Ouvrir la copie locale ?', 'Ce jeu est déjà publié. Ce bouton ouvre le fichier du dossier build, qui peut être plus ancien : ne le publie pas par-dessus ton jeu. Pour la version en ligne, ouvre-la depuis l’accueil de Roblox Studio.', 'Ouvrir la copie', false)) return;
-          toast(`Ouverture de ${await call('openPlace', p.id)}`);
-        }), g.linked ? '' : 'primary'))),
-        g.linked ? h('p', {}, 'Relié à ', h('strong', {}, g.linked.name), playing ? ' · test en cours' : '', g.holder && ` · piloté par ${g.holder.name}`, g.holder?.line.length > 0 && ` · en attente : ${g.holder.line.map((x) => x.name).join(', ')}`)
-          : h('p.muted', {}, g.place ? 'La place reliée n’est pas ouverte dans Studio. Si tu viens de la publier, relie-la à nouveau ci-dessous.' : S.tools.studio ? 'Aucune place ouverte ne porte le nom de ce projet. Ouvre-la, ou choisis-la ci-dessous.' : 'Roblox Studio n’est pas installé.'),
-        !g.linked && !g.studios.length && S.tools.studio && h('p.muted', {}, 'Studio est ouvert mais invisible ici ? Active « Enable Studio as MCP server » dans Assistant › … › Manage MCP Servers. ', h('button.link', { onclick: () => call('link', 'mcp') }, 'Voir l’aide de Roblox')),
-        others.length > 0 && h('div.list', {}, h('small.muted', {}, 'Autres places ouvertes'), others.map((s) => h('div.row.between', {}, h('span', {}, s.name), button('Relier à ce projet', 'link', act(async () => { if (await confirmBox('Relier cette place ?', `Les agents de « ${p.name} » pourront modifier « ${s.name} ».`, 'Relier', false)) await call('linkPlace', p.id, s.key); }))))),
-        g.place && button('Ne plus relier de place', 'x', act(() => call('linkPlace', p.id, null)), 'ghost'), g.holder && button(`Libérer Studio (${g.holder.name})`, 'x', act(() => call('freeStudio', p.id)), 'ghost')),
-      statsBox(),
-      codeBox(),
-      h('section.box', {}, h('h2', {}, 'Tester'), h('div.row', {}, button(playing ? 'Arrêter le test' : 'Lancer le test', playing ? 'stop' : 'play', act(() => call('play', p.id, !playing)), 'primary', { disabled: !g.linked }), button('Capturer l’écran', 'camera', act(async () => { await call('capture', p.id); toast('Capture ajoutée aux Assets'); }), '', { disabled: !g.linked }), button('Lire la console', 'terminal', act(async () => { log = await call('console', p.id) || 'Console vide.'; }), '', { disabled: !g.linked })), log && h('pre', {}, log)),
-      h('section.box', {}, h('h2', {}, 'Publier'), h('ol', {}, h('li', {}, 'Dans Studio : File › Publish to Roblox. BWO Vibe ne publie jamais le jeu à ta place.'), h('li', {}, 'Ajoute ensuite ta miniature et ton icône sur la page du jeu. ', h('button.link', { onclick: () => { (S.filters ??= {})[p.id] = { kind: 'miniature', review: false, open: null, q: '' }; go(p.id, 'assets'); } }, 'Voir les miniatures'))), button('Ouvrir le tableau de bord Roblox', 'link', () => call('link', 'creator'))),
-    );
+    const [state, cls, why] = !S.tools.studio ? ['Pas installé', 'refused', 'Roblox Studio n’est pas installé sur ce PC.']
+      : g.linked ? [playing ? 'Test en cours' : 'Relié', 'validated']
+        : !g.studios.length ? ['Studio fermé', 'refused', 'Aucune place n’est ouverte dans Studio. Clique sur « Ouvrir dans Studio », ou ouvre-la toi-même puis clique sur « Reconnecter ».']
+          : g.place ? ['La place a changé', 'refused', 'Studio est ouvert, mais pas sur la place reliée à ce projet. Si tu viens de la publier ou de la renommer, relie-la à nouveau ci-dessous.']
+            : ['À relier', 'refused', 'Studio est ouvert, mais aucune place ne porte le nom de ce projet. Choisis la bonne ci-dessous.'];
+    return h('section.box', {}, h('div.row.between', {}, h('h2', {}, h('i.dot', { class: g.linked ? 'ok' : '' }), 'Roblox Studio', tag(state, cls)), h('div.row', {},
+      action('Reconnecter', 'redo', reconnect, !g.linked && g.studios.length ? 'primary' : '', { disabled: !S.tools.studio, title: 'Relance la connexion à Studio et la synchro du code' }),
+      action('Ouvrir dans Studio', 'jeu', async () => {
+        // Once published, the game lives on Roblox: the local file may be older.
+        if (g.place?.startsWith('place:') && !await confirmBox('Ouvrir la copie locale ?', 'Ce jeu est déjà publié. Ce bouton ouvre le fichier du dossier build, qui peut être plus ancien : ne le publie pas par-dessus ton jeu. Pour la version en ligne, ouvre-la depuis l’accueil de Roblox Studio.', 'Ouvrir la copie', false)) return;
+        toast(`Ouverture de ${await call('openPlace', p.id)}`);
+      }, g.studios.length ? '' : 'primary'))),
+    g.linked ? h('p', {}, 'Relié à ', h('strong', {}, g.linked.name), g.holder && ` · piloté par ${g.holder.name}`, g.holder?.line.length > 0 && ` · en attente : ${g.holder.line.map((x) => x.name).join(', ')}`) : h('p.muted', {}, why),
+    fail && h('p.bad', {}, `Dernière lecture impossible : ${fail}`),
+    !g.linked && !g.studios.length && S.tools.studio && h('p.muted', {}, 'Studio est ouvert mais invisible ici ? Active « Enable Studio as MCP server » dans Assistant › … › Manage MCP Servers. ', h('button.link', { onclick: () => call('link', 'mcp') }, 'Voir l’aide de Roblox')),
+    others.length > 0 && h('div.list', {}, h('small.muted', {}, g.linked ? 'Autres places ouvertes' : 'Places ouvertes'), others.map((s) => h('div.row.between', {}, h('span', {}, s.name), action('Relier à ce projet', 'link', async () => { if (await confirmBox('Relier cette place ?', `Les agents de « ${p.name} » pourront modifier « ${s.name} ».`, 'Relier', false)) await call('linkPlace', p.id, s.key); }, '', {}, s.key)))),
+    (g.place || g.holder) && h('div.row', {}, g.place && action('Ne plus relier de place', 'x', () => call('linkPlace', p.id, null), 'ghost'), g.holder && action(`Libérer Studio (${g.holder.name})`, 'x', () => call('freeStudio', p.id), 'ghost')));
   }
   function statsBox() {
     const n = (v) => v.toLocaleString('fr-FR'), votes = stats ? stats.likes + stats.dislikes : 0;
@@ -52,20 +94,22 @@ export function mountGame(body, p) {
           : stats.error ? h('p.muted', {}, stats.error)
             : h('div.figures', {}, figure('Joueurs en ligne', n(stats.playing)), figure('Visites', n(stats.visits)), figure('Avis positifs', votes ? `${Math.round(100 * stats.likes / votes)} %` : '–', votes ? `sur ${n(votes)} avis` : 'Aucun avis'), figure('Favoris', n(stats.favorites))));
   }
-  function codeBox() {
-    const { state, error, places = [], skipped = [], fresh } = g.sync, on = state === 'on', ask = places.find((x) => x.ask)?.ask, ready = places.filter((x) => !x.ask), problems = places.flatMap((x) => x.problems);
+  function codeBox(stuck) {
+    const { state, error, places = [], skipped = [], fresh } = g.sync, on = state === 'on', ask = places.find((x) => x.ask)?.ask, ready = places.filter((x) => !x.ask), problems = places.flatMap((x) => x.problems ?? []);
     const few = (list, count = list.length) => `${list.slice(0, 12).join(', ')}${count > 12 ? `… (${count} en tout)` : ''}`;
-    return h('section.box', {}, h('div.row.between', {}, h('h2', {}, h('i.dot', { class: ready.length && !error ? 'ok' : '' }), 'Code vers Studio'),
-      on ? button('Arrêter', 'stop', act(() => call('syncStop', p.id))) : button('Démarrer la synchro', 'play', act(() => call('syncStart', p.id)), 'primary', { disabled: !S.tools.studio })),
+    const label = !on ? tag('Arrêtée') : error ? tag('Bloquée par un fichier', 'refused') : ask ? tag('Attend ta réponse', 'review') : ready.length ? tag('En direct', 'validated') : stuck ? tag('Bloquée', 'refused') : tag('En attente de Studio');
+    return h('section.box', {}, h('div.row.between', {}, h('h2', {}, h('i.dot', { class: ready.length && !error ? 'ok' : '' }), 'Code vers Studio', label),
+      on ? action('Arrêter', 'stop', () => call('syncStop', p.id), '', {}, 'synchro') : action('Démarrer la synchro', 'play', () => call('syncStart', p.id), 'primary', { disabled: !S.tools.studio }, 'synchro')),
     !on ? h('p.muted', {}, 'Envoie le code dans la place ouverte, à chaque fichier enregistré.')
       : ready.length ? h('p', {}, 'Le code arrive en direct dans ', h('strong', {}, ready.map((x) => x.name).join(', ')), '.')
-        : !ask && h('p.muted', {}, 'En attente de la place de ce projet dans Studio.', fresh && ' Le plugin BWO Vibe vient d’être installé : si Studio est déjà ouvert, ferme-le et rouvre-le une fois.'),
-    ask && h('div.notice', {}, h('p', {}, h('strong', {}, 'Cette place ne correspond pas à tes fichiers.'), ' La synchro va remplacer ou retirer : ', few(ask.names, ask.count), '. Dans Studio, Ctrl+Z revient en arrière.'), button('Remplacer par mes fichiers', 'check', act(() => call('syncAccept', p.id)), 'primary')),
+        : stuck ? h('p', {}, 'Studio est ouvert, mais le plugin BWO Vibe n’y répond pas. Clique sur « Reconnecter » ; si rien ne change, ferme Studio et rouvre-le : le plugin se charge au démarrage.')
+          : !ask && h('p.muted', {}, 'En attente de la place de ce projet dans Studio.', fresh && ' Le plugin BWO Vibe vient d’être installé : si Studio est déjà ouvert, ferme-le et rouvre-le une fois.'),
+    ask && h('div.notice', {}, h('p', {}, h('strong', {}, 'Cette place ne correspond pas à tes fichiers.'), ' La synchro va remplacer ou retirer : ', few(ask.names, ask.count), '. Dans Studio, Ctrl+Z revient en arrière.'), action('Remplacer par mes fichiers', 'check', () => call('syncAccept', p.id), 'primary')),
     error && h('pre.bad', {}, error),
     problems.length > 0 && h('p.muted', {}, 'Refusé par Studio : ', few(problems)),
     on && skipped.length > 0 && h('p.muted', {}, 'Fichiers non envoyés (type non géré) : ', few(skipped)));
   }
-  root.append(h('p.muted', {}, 'Recherche de Roblox Studio…'));
+  paint();
   refresh();
   return { update: (t) => { if (t === 'game' || t === 'holder') refresh(); }, destroy: () => { dead = true; clearTimeout(timer); } };
 }
@@ -213,16 +257,27 @@ export function mountTeam(el, p) {
 
 // --- History ----------------------------------------------------------------------------------------------------
 export function mountHistory(el, p) {
-  const out = h('div.list');
+  const out = h('div.list'), acts = h('div.acts'), all = h('details.log', { hidden: true }, h('summary', {}, 'Actions des agents'), acts);
+  let shown = '', logged = '';
   const load = async () => {
-    const versions = await call('history', p.id);
-    fill(out, ...(versions.length ? versions.map((v, i) => h('div.row.between.version', {}, h('div', {}, h('strong', {}, v.label), h('small.muted', {}, ago(v.at))), i === 0 ? h('b.tag.inline.validated', {}, 'Dernière') : button('Restaurer', 'historique', async () => {
+    const versions = await call('history', p.id), key = JSON.stringify(versions);
+    if (key === shown) return;
+    shown = key;
+    fill(out, ...(versions.length ? versions.map((v, i) => h('div.row.between.version', {}, h('div', {}, h('strong', {}, v.label), h('small.muted', {}, ago(v.at))), i === 0 ? h('b.tag.inline.validated', {}, 'Dernière') : button('Restaurer', 'historique', async (e) => {
+      const b = e.currentTarget;
       if (!await confirmBox('Restaurer cette version ?', 'Les fichiers de cette version reprennent leur contenu d’alors. Ceux ajoutés depuis restent en place, et l’état actuel est sauvegardé d’abord.', 'Restaurer', false)) return;
-      await call('restore', p.id, v.sha); toast('Version restaurée'); load();
+      b.disabled = true;
+      try { await call('restore', p.id, v.sha); toast('Version restaurée'); await load(); } finally { b.disabled = false; }
     }))) : [h('p.muted', {}, S.tools.git ? 'Aucune version pour l’instant.' : 'Installe Git pour garder un historique.')]));
   };
-  el.append(h('p.muted', {}, 'Une version est gardée à l’ouverture du projet et chaque fois qu’un agent termine. N’en font pas partie : les places Studio (build/), les fichiers ignorés par ton .gitignore et les dossiers qui ont leur propre dépôt Git.'),
+  const loadLog = async () => {
+    const list = await window.bwo.call('agentLog', p.id).catch(() => []), key = JSON.stringify(list);
+    if (key === logged) return;
+    logged = key; all.hidden = !list.length;
+    fill(acts, [...list].sort((a, b) => b.at - a.at).map((x) => h('div.version', {}, h('strong', {}, x.agent), h('span', {}, ` ${x.text}`), h('small.muted', {}, ` · ${ago(x.at)}`))));
+  };
+  el.append(all, h('p.muted', {}, 'Une version est gardée à l’ouverture du projet et chaque fois qu’un agent termine. N’en font pas partie : les places Studio (build/), les fichiers ignorés par ton .gitignore et les dossiers qui ont leur propre dépôt Git.'),
     button('Sauvegarder maintenant', 'check', async () => { const name = await promptBox('Sauvegarder', 'Nom de la version', 'Sauvegarde manuelle'); if (name) { toast(await call('snapshot', p.id, name) ? 'Version sauvegardée' : 'Rien n’a changé depuis la dernière version'); load(); } }, '', { disabled: !S.tools.git }), out);
-  load();
-  return { update: (t, d) => { if (t === 'pane' && d.state === 'done') setTimeout(load, 1500); } };
+  load(); loadLog();
+  return { update: (t, d) => { if (t === 'pane' && d.state === 'done') setTimeout(load, 1500); if (t === 'agentLog') { loadLog(); setTimeout(load, 500); } } };
 }

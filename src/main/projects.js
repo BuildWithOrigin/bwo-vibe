@@ -17,7 +17,7 @@ export class Projects {
     this.state.presets ??= [];
     this.state.accounts ??= []; // Claude accounts besides the main one: { id, name }
     this.state.forgotten ??= {}; // folder -> id, so that a project added again finds its history
-    this.state.settings = { projectsDir: path.join(documents, 'BWO Vibe'), model: 'opus', visualModel: 'chatgpt', account: '', mode: '', fontSize: 13, theme: 'auto', autoRelay: false, ...this.state.settings };
+    this.state.settings = { projectsDir: path.join(documents, 'BWO Vibe'), model: 'opus', visualModel: 'chatgpt', account: '', mode: '', fontSize: 13, theme: 'auto', autoRelay: false, spawn: true, agentApp: true, ...this.state.settings };
     // Until 0.5.0 the light theme was saved for everyone, chosen or not: it gives way once to the computer's.
     if (!this.state.themeAuto && this.state.settings.theme === 'clair') this.state.settings.theme = 'auto';
     this.state.themeAuto = true;
@@ -29,6 +29,8 @@ export class Projects {
     return path.join(path.dirname(this.file), 'comptes', id);
   }
   save() { writeJson(this.file, this.state); }
+  /** For what happens by itself, where nobody could be told: tried again until it is written. */
+  saveSoon() { clearTimeout(this.saving); try { this.save(); } catch { this.saving = setTimeout(() => this.saveSoon(), 2000); this.saving.unref?.(); } }
   get(id) {
     const p = this.state.projects.find((x) => x.id === id);
     if (!p) throw new Error('Projet introuvable');

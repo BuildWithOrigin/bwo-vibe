@@ -10,8 +10,7 @@ import { Simulation, sample } from './vfxsim.js';
 
 const MESH_LIMIT = 20000; // triangles Roblox accepts in one mesh
 
-async function loadModel(url) {
-  const ext = new URL(url).pathname.split('.').pop().toLowerCase();
+async function loadModel(url, ext = new URL(url).pathname.split('.').pop().toLowerCase()) {
   if (ext === 'obj') return { scene: await new OBJLoader().loadAsync(url), clips: [] };
   if (ext === 'fbx') { const scene = await new FBXLoader().loadAsync(url); return { scene, clips: scene.animations }; }
   const g = await new GLTFLoader().loadAsync(url);
@@ -107,16 +106,17 @@ void main(){ vec2 p=gl_PointCoord-0.5; float c=cos(vRot), s=sin(vRot); p=mat2(c,
 vec4 t=texture2D(map,vec2(p.x+0.5,0.5-p.y)); float a=t.a*vTint.a; gl_FragColor=vec4(t.rgb*vTint.rgb*a, a*(1.0-glow)); }`;
 
 class Effect {
-  constructor(effect, url, height) {
+  /** texture (path in the project) -> address, or a promise of it ; without it, next to the effect's own address */
+  constructor(effect, url, height, texture) {
     this.sim = new Simulation(effect);
     this.group = new THREE.Group();
     const loads = [];
-    const root = url.match(/^bwo:\/\/projet\/[^/]+\//)[0];
+    texture ??= (rel) => url.match(/^bwo:\/\/projet\/[^/]+\//)[0] + rel.split('/').map(encodeURIComponent).join('/');
     this.layers = this.sim.emitters.map((e) => {
       const geo = new THREE.BufferGeometry();
       const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
         uniforms: { map: { value: shapeTexture(e.shape ?? 'glow') }, glow: { value: Math.min(1, Math.max(0, e.LightEmission ?? 0)) }, scale: { value: height / 2 } } });
-      if (e.previewTexture) loads.push(new THREE.TextureLoader().loadAsync(root + e.previewTexture.split('/').map(encodeURIComponent).join('/')).then((t) => { mat.uniforms.map.value = t; }, () => {}));
+      if (e.previewTexture) loads.push(Promise.resolve(texture(e.previewTexture)).then((from) => new THREE.TextureLoader().loadAsync(from)).then((t) => { mat.uniforms.map.value = t; }, () => {}));
       const points = new THREE.Points(geo, mat);
       points.frustumCulled = false;
       this.group.add(points);
@@ -143,16 +143,16 @@ class Effect {
 }
 
 // --- Interactive viewer ---------------------------------------------------------------------------------
-/** Shows a model or an effect in `box`. Returns { destroy }. */
-export function viewer(box, url, kind) {
+/** Shows a model or an effect in `box`. Returns { destroy }. The phone, whose files have no address: ext (of the model), texture (see Effect), failed (error), to show something else. */
+export function viewer(box, url, kind, { ext, texture, failed } = {}) {
   let dead = false, raf = 0, renderer, cleanup = () => {};
   const stage = h('div.stage'), bar = h('div.stage-bar');
   box.append(stage, bar);
-  const fail = (e) => { if (!dead) stage.replaceChildren(h('p.muted', {}, `Aperçu impossible : ${e.message}`)); };
+  const fail = (e) => { if (!dead && failed) failed(e); else if (!dead) stage.replaceChildren(h('p.muted', {}, `Aperçu impossible : ${e.message}`)); };
 
   (async () => {
     const isFx = kind === 'vfx';
-    const content = isFx ? await (await fetch(url)).json() : await loadModel(url);
+    const content = isFx ? await (await fetch(url)).json() : await loadModel(url, ext);
     if (dead) return;
     renderer = makeRenderer(false);
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -165,10 +165,12 @@ export function viewer(box, url, kind) {
     scene.background = new THREE.Color(backs[0]);
     const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 500), controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    let held = false; // the user has turned it: their view stays
+    controls.addEventListener('start', () => { held = true; });
     let tick = () => {}, fx;
 
     if (isFx) {
-      fx = new Effect(content, url, 100);
+      fx = new Effect(content, url, 100, texture);
       await fx.ready;
       if (dead) return;
       const grid = new THREE.GridHelper(40, 20, ...lines); grid.position.y = -4;
@@ -209,6 +211,7 @@ export function viewer(box, url, kind) {
       const w = stage.clientWidth, hh = stage.clientHeight;
       if (!w || !hh) return;
       renderer.setSize(w, hh); camera.aspect = w / hh; camera.updateProjectionMatrix();
+      if (!held) { if (fx) camera.position.set(0, 5, 30).divideScalar(Math.min(1, camera.aspect * 1.4)); else frame(camera, content.scene); } // whole on a narrow screen too
       if (fx) fx.height = hh * renderer.getPixelRatio();
     };
     const ro = new ResizeObserver(fit); ro.observe(stage); fit();

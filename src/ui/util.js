@@ -38,7 +38,10 @@ export function icon(name, size = 16) {
 
 export function toast(text, bad = false) {
   const el = h(`div.toast${bad ? '.bad' : ''}`, {}, text);
-  document.getElementById('toasts').append(el);
+  const box = document.getElementById('toasts');
+  for (const x of [...box.children]) if (x.textContent === text) x.remove(); // said again, not twice
+  box.append(el);
+  if (box.showPopover && document.querySelector('dialog[open]')) { box.popover = 'manual'; if (box.matches(':popover-open')) box.hidePopover(); box.showPopover(); } // else a dialog hides it
   setTimeout(() => el.remove(), bad ? 9000 : 4000);
 }
 

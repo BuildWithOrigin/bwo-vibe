@@ -10,8 +10,8 @@ const HOLD = 20000; // how long a plugin that is up to date waits for news
 const PLUGIN = path.join(import.meta.dirname, '../studio/plugin.lua');
 
 export class Sync {
-  #on = new Map(); // project id -> { project, tree, models, skipped, error, watcher, windows, waiting }
-  #server = null; #listed = 0; #fresh = false;
+  #on = new Map(); // project id -> { project, tree, models, skipped, error, watcher, timer, again, windows, waiting }
+  #server = null; #listening; #listed = 0; #fresh = false;
 
   /** @param remember (projectId, changes) -> void ; @param changed (projectId) -> void */
   constructor({ remember, changed, port = PORT, hold = HOLD, plugins = path.join(process.env.LOCALAPPDATA ?? '', 'Roblox', 'Plugins') }) {
@@ -19,7 +19,8 @@ export class Sync {
   }
 
   async start(project) {
-    if (this.#on.has(project.id)) return;
+    if (this.#on.has(project.id) && this.#server) return this.#server.then(() => {});
+    this.stop(project.id);
     const s = { project, windows: new Map(), waiting: new Set() };
     this.#on.set(project.id, s);
     try {
@@ -28,21 +29,32 @@ export class Sync {
       await this.#server;
     } catch (e) { this.#on.delete(project.id); throw e; }
     if (this.#on.get(project.id) !== s) return; // stopped meanwhile
-    this.#read(s);
-    s.watcher = fs.watch(project.dir, { recursive: true }, (_e, file) => {
-      if (/^(\.git|\.bwo|node_modules)([\\/]|$)/.test(file ?? '')) return;
-      clearTimeout(s.timer);
-      s.timer = setTimeout(() => this.#read(s), 100);
-    });
-    s.watcher.on('error', () => this.stop(project.id));
+    this.#watch(s);
     this.changed(project.id);
+  }
+  /** Starts from scratch, server included if it fell. */
+  async restart(project) { this.stop(project.id); await this.start(project); }
+
+  /** Reads the files, then follows them. A watch can fall (folder moved, drive unplugged): it is set again until it holds. */
+  #watch(s) {
+    if (this.#on.get(s.project.id) !== s) return;
+    const again = () => { s.watcher?.close(); s.watcher = undefined; clearTimeout(s.again); s.again = setTimeout(() => this.#watch(s), 3000); };
+    try {
+      s.watcher = fs.watch(s.project.dir, { recursive: true }, (_e, file) => {
+        if (/^(\.git|\.bwo|node_modules)([\\/]|$)/.test(file ?? '')) return;
+        clearTimeout(s.timer);
+        s.timer = setTimeout(() => this.#read(s), 100);
+      });
+      s.watcher.on('error', again);
+    } catch { again(); }
+    this.#read(s);
   }
 
   stop(id) {
     const s = this.#on.get(id);
     if (!s) return;
     this.#on.delete(id);
-    clearTimeout(s.timer);
+    clearTimeout(s.timer); clearTimeout(s.again);
     s.watcher?.close();
     for (const wake of s.waiting) wake();
     this.changed(id);
@@ -51,7 +63,7 @@ export class Sync {
   close() {
     for (const id of [...this.#on.keys()]) this.stop(id);
     this.#server?.then((server) => { server.closeAllConnections(); server.close(); }, () => {});
-    this.#server = null;
+    this.#server = this.#listening = null;
   }
 
   status(id) {
@@ -69,6 +81,8 @@ export class Sync {
   }
 
   #read(s) {
+    clearTimeout(s.timer); // one reading ahead at a time
+    if (this.#on.get(s.project.id) !== s) return;
     const before = s.tree?.hash, error = s.error;
     try { Object.assign(s, readTree(s.project.dir), { error: undefined }); } catch (e) {
       // Studio keeps the last code that could be read whole: a file being written must not look deleted.
@@ -103,8 +117,9 @@ export class Sync {
       } catch { if (!res.headersSent) reply(400); }
     });
     return new Promise((resolve, reject) => {
-      server.on('error', (e) => { this.#server = null; reject(new Error(e.code === 'EADDRINUSE' ? `Le port ${this.port} est déjà pris par un autre programme : la synchro ne peut pas démarrer.` : e.message)); });
-      server.listen(this.port, '127.0.0.1', () => { this.port = server.address().port; resolve(server); });
+      server.on('close', () => { if (this.#listening === server) this.#server = null; }); // the next start opens it again
+      server.on('error', (e) => { this.#server = null; reject(new Error(['EADDRINUSE', 'EACCES'].includes(e.code) ? `Le port ${this.port} est déjà pris par un autre programme : la synchro ne peut pas démarrer.` : e.message)); });
+      server.listen(this.port, '127.0.0.1', () => { this.port = server.address().port; this.#listening = server; resolve(server); });
     });
   }
 

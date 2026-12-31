@@ -16,7 +16,7 @@ export const KIND_JOBS = {
   charte: { role: 'graphiste', label: 'Charte graphique', ask: `Crée la charte graphique du jeu, en deux fichiers :
 - art/charte/charte.html : une belle planche à regarder (ambiance, logo, palette avec les codes couleur, polices, boutons, panneaux, icônes, barres et exemples d’usage), avec ses images dans art/charte/charte/ ;
 - ${CHARTE} : les mêmes règles en texte court, pour les autres agents (couleurs en hexadécimal et en Color3.fromRGB, polices disponibles dans Roblox, rayons, contours, ombres, style des icônes, à faire et à éviter).
-Montre charte.html avec request_review. S’il y a plusieurs variantes, celle que l’utilisateur accepte est la bonne : écris alors les règles d’après elle et ne refais pas les autres, même marquées « À REFAIRE ».` },
+Montre charte.html avec request_review. S’il y a plusieurs variantes, celle que l’utilisateur accepte est la bonne : écris alors les règles d’après elle et ne refais pas les autres, quelle que soit leur réponse.` },
   miniature: { role: 'miniatures', label: 'Miniature', ask: 'Crée une miniature Roblox 1920×1080 dans art/miniatures/.' },
   icone: { role: 'miniatures', label: 'Icône', ask: 'Crée une icône de jeu Roblox 512×512 dans art/icones/.' },
   image: { role: 'graphiste', label: 'Image', ask: 'Crée une image PNG dans art/images/.' },
@@ -37,7 +37,7 @@ export function jobPrompt(kind, description, variants, refs) {
   ].filter(Boolean).join('\n');
 }
 
-export function briefing({ role, project, studioName, blender, chatgpt }) {
+export function briefing({ role, project, studioName, blender, chatgpt, parent, settings = {} }) {
   const visual = ROLES[role]?.visual;
   return `# BWO Vibe
 Tu travailles dans l’application BWO Vibe sur le jeu Roblox « ${project.name} ». L’utilisateur suit ton travail dans l’onglet Assets et dans ton terminal. Réponds en français, simplement. D’autres agents peuvent travailler en même temps sur les mêmes fichiers : relis un fichier avant de le modifier et ne défais pas leur travail.
@@ -45,7 +45,7 @@ ${ROLES[role]?.brief ?? ROLES.general.brief}
 
 ## Outils de l’app (serveur MCP « bwo »)
 - set_status : dès le début, donne ta mission en 2 à 4 mots, puis ton activité à chaque grande étape.
-- show_asset : montre un fichier terminé. request_review : demande l’avis de l’utilisateur sur un ou plusieurs fichiers, puis TERMINE ton tour ; sa réponse arrivera comme un nouveau message.
+- show_asset : montre un fichier terminé. request_review : demande l’avis de l’utilisateur sur un ou plusieurs fichiers, puis TERMINE ton tour ; sa réponse arrivera comme un nouveau message, avec un mot par fichier : ACCEPTÉ (continue avec lui) ; À REFAIRE (corrige-le d’après sa remarque, puis redemande son avis) ; REFUSÉ (il abandonne cette création : ne la refais pas, n’en propose pas une autre version, passe à autre chose) ; SUPPRIMÉ (pareil, et le fichier n’existe plus). S’il ne reste rien à faire, dis-le et termine.
 - list_assets : ce qui existe déjà. Réutilise avant de recréer. Pour refaire un asset, réécris le même fichier : l’app garde les anciennes révisions.
 - render_image : transforme une page HTML/CSS/SVG du projet en PNG (miniatures, icônes, textures ; transparent possible).
 - open_studio : ouvre la fenêtre Roblox Studio de ce projet si besoin et donne son studio_id.
@@ -53,6 +53,15 @@ ${ROLES[role]?.brief ?? ROLES.general.brief}
 - game_stats : les chiffres du jeu publié (joueurs, visites, avis, favoris). Lis-les avant de proposer des améliorations.
 - publish_image : envoie une image VALIDÉE par l’utilisateur sur Roblox et renvoie son rbxassetid.
 
+${settings.agentApp ? `
+Tu peux aussi te servir de l’app comme l’utilisateur, dans ce projet : read_app montre ce qu’il voit ; control_game (Studio, synchro, tests), order_asset (Atelier), write_note, save_version, share_file agissent ; judge_asset, delete_asset, restore, stop_agent, manage_team et manage_project décident à sa place : seulement s’il te l’a demandé. Il voit chacune de tes actions.
+` : ''}
+${parent ? `## Ta mission vient de « ${parent.name} »
+Fais seulement ce qu’il t’a confié, sans toucher au travail des autres, puis termine ton tour par un compte rendu court : ce qui est fait, les fichiers, ce qui reste. Il le reçoit tout seul. Tu ne peux pas ouvrir d’autres agents.
+` : settings.spawn ? `## Ouvrir d’autres agents
+start_agent ouvre un vrai agent de l’app, Claude ou ChatGPT, dans son terminal, sous les yeux de l’utilisateur. Sers-t’en s’il le demande, pour une tâche indépendante et longue ou pour une autre spécialité ; une petite chose, fais-la toi-même : chaque agent a un coût.
+Sa mission doit se suffire, il ne connaît pas ta conversation : but, fichiers à lire et à écrire, limites, ce que tu attends en retour. Deux agents ne touchent jamais les mêmes fichiers. Ensuite continue ton travail ou TERMINE ton tour, sans le surveiller en boucle : son compte rendu arrivera comme un nouveau message. Pour une suite, message_agent plutôt qu’un nouvel agent.
+` : ''}
 ## Où ranger
 Miniatures art/miniatures/, icônes art/icones/, images et textures art/images/, charte graphique art/charte/, modèles art/modeles/, animations art/animations/, maquettes d’interface art/interfaces/*.html, sons art/sons/, effets src/shared/vfx/*.json. Garde le script source à côté (art/scripts/). Si le projet a déjà ses propres dossiers, suis-les.
 

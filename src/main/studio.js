@@ -7,16 +7,13 @@ import { readRojo } from './store.js';
 import { slug } from './projects.js';
 
 class StudioClient {
-  #proc = null; #ready = null; #pending = new Map(); #id = 0;
+  #calls = 0; #proc = null; #ready = null; #pending = new Map(); #id = 0; #since = 0; #doubts = 0;
 
   #start() {
     if (this.#ready) return this.#ready;
     const proc = this.#proc = spawn('cmd.exe', ['/d', '/c', STUDIO_MCP], { windowsHide: true });
-    const lost = () => {
-      if (this.#proc !== proc) return;
-      for (const p of this.#pending.values()) p.reject(new Error('Connexion à Roblox Studio perdue'));
-      this.#pending.clear(); this.#proc = this.#ready = null;
-    };
+    this.#since = Date.now();
+    const lost = () => { if (this.#proc === proc) this.#forget(); };
     proc.on('exit', lost); proc.on('error', lost); proc.stdin.on('error', lost);
     proc.stderr.resume();
     let buf = '';
@@ -32,12 +29,13 @@ class StudioClient {
     });
     this.#ready = this.#send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bwo-vibe', version: '1' } }, 15000)
       .then(() => { proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'); });
-    this.#ready.catch(() => this.stop());
+    this.#ready.catch(() => { if (this.#proc === proc) this.stop(); }); // another may have been started since
     return this.#ready;
   }
   #send(method, params, timeout) {
     const id = ++this.#id;
     return new Promise((resolve, reject) => {
+      if (!this.#proc) return reject(new Error('Connexion à Roblox Studio perdue')); // stopped meanwhile
       const t = setTimeout(() => { this.#pending.delete(id); reject(new Error('Roblox Studio ne répond pas')); }, timeout);
       const done = (fn) => (v) => { clearTimeout(t); fn(v); };
       this.#pending.set(id, { resolve: done(resolve), reject: done(reject) });
@@ -46,21 +44,48 @@ class StudioClient {
   }
   async call(name, args = {}, timeout = 30000) {
     if (!fs.existsSync(STUDIO_MCP)) throw new Error("Roblox Studio n'est pas installé sur cet ordinateur.");
-    await this.#start();
-    const res = await this.#send('tools/call', { name, arguments: args }, timeout);
+    const counts = name !== 'list_roblox_studios';
+    if (counts) this.#calls++;
+    let res;
+    try { await this.#start(); res = await this.#send('tools/call', { name, arguments: args }, timeout); } finally { if (counts) this.#calls--; }
     const text = (res.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
     if (res.isError) throw new Error(text || 'Erreur de Roblox Studio');
     return { text, image: res.content?.find((c) => c.type === 'image') };
   }
-  stop() { const p = this.#proc; this.#proc = this.#ready = null; killTree(p?.pid); }
+  /** Something is being done in Studio: a picture sent to Roblox, a test started… */
+  get busy() { return this.#calls > 0; }
+  #forget() {
+    const waiting = [...this.#pending.values()];
+    this.#pending.clear(); this.#proc = this.#ready = null;
+    for (const p of waiting) p.reject(new Error('Connexion à Roblox Studio perdue'));
+  }
+  stop() { const p = this.#proc; this.#forget(); if (p) { killTree(p.pid); p.kill(); } }
+  /**
+   * Whether Studio's server just showed a window. One that shows none may be stuck, or tied to a Studio closed or updated since: it never recovers by itself.
+   * A new one is then started at the next call, less and less often, since Studio may simply be closed.
+   */
+  heard(windows) {
+    if (windows) { this.#doubts = 0; return; }
+    if (!this.#proc || this.#pending.size || Date.now() - this.#since < Math.min(300000, 30000 * 2 ** this.#doubts)) return;
+    this.#doubts++;
+    this.stop();
+  }
 }
 
 export const studio = new StudioClient();
 
-let last = [];
-export async function listStudios() {
-  try { last = JSON.parse((await studio.call('list_roblox_studios', {}, 8000)).text).studios ?? []; } catch { last = []; }
-  return last;
+let last = [], asking = null;
+/** The open Studio windows. Asked for by several at once: one call for all. */
+export function listStudios() {
+  const mine = asking ??= (async () => {
+    let list = [];
+    try { list = JSON.parse((await studio.call('list_roblox_studios', {}, 8000)).text).studios ?? []; } catch { /* Studio closed, or its server stuck */ }
+    if (asking !== mine) return list; // reconnected meanwhile: this answer is the old server's
+    asking = null;
+    studio.heard(list.length > 0);
+    return last = list;
+  })();
+  return mine;
 }
 export const knownStudios = () => last;
 
@@ -70,7 +95,13 @@ const keyOf = (s) => (s.placeId ? `place:${s.placeId}` : `nom:${s.file ?? s.name
 
 /** The open Studio window that belongs to this project: the one the user linked, else the one with the same name. */
 export function studioFor(project, studios = last) {
-  if (project.place) return studios.find((s) => keyOf(s) === project.place) ?? null;
+  if (project.place) {
+    const linked = studios.find((s) => keyOf(s) === project.place);
+    if (linked || !project.place.startsWith('nom:')) return linked ?? null;
+    // Linked as a file, then published: Studio now knows the same window by its place.
+    const published = studios.filter((s) => s.placeId && (sameName(s.name, project.place.slice(4)) || bare(s.name) === bare(project.name ?? '')));
+    return published.length === 1 ? published[0] : null;
+  }
   const names = new Set([bare(project.name), bare(readRojo(project.dir)?.name ?? '')].filter(Boolean));
   const same = studios.filter((s) => names.has(bare(s.name)));
   return same.length === 1 ? same[0] : null;
@@ -80,8 +111,29 @@ export const placeKey = keyOf;
 /** Looks for the project's window, and remembers its published place to open it again later. */
 export async function findStudio(project, studios) {
   const s = studioFor(project, studios ?? await listStudios());
-  if (s) project.online = s.placeId && s.universeId ? { placeId: s.placeId, universeId: s.universeId } : undefined;
+  if (!s) return s;
+  project.online = s.placeId && s.universeId ? { placeId: s.placeId, universeId: s.universeId } : undefined;
+  if (project.place && s.placeId) project.place = keyOf(s); // published since
+  windows.set(project.id, { id: s.id, published: !!s.placeId });
   return s;
+}
+const windows = new Map(); // project id -> its window when last seen
+
+/** Starts Studio's server again, for the user who sees no window, and finds the project's own. @param taken (window) -> true for another project's ; @param gentle refuses, the only way it throws, rather than cutting what is being done in Studio */
+export async function reconnect(project, { taken = () => false, wait = 1500, patience = 9000, gentle = false } = {}) {
+  if (gentle && studio.busy) throw new Error('Une action est en cours dans Studio, peut-être pour un autre projet : réessaie dans un instant.');
+  studio.stop();
+  asking = null;
+  const end = Date.now() + patience;
+  let studios = await listStudios();
+  // A server just started takes a moment to find the open windows.
+  while (!studios.length && fs.existsSync(STUDIO_MCP) && Date.now() < end) { await new Promise((r) => { setTimeout(r, wait); }); studios = await listStudios(); }
+  if (!studioFor(project, studios)) {
+    // Published under another name: only its window tells. Followed only because the user asks.
+    const before = windows.get(project.id), same = before && !before.published && studios.find((s) => s.id === before.id && s.placeId);
+    if (same && !taken(same)) project.place = keyOf(same);
+  }
+  await findStudio(project, studios);
 }
 
 /** What opens the project's own window: its published place, else its local file. Null when only the user knows, or when that file is already open. */

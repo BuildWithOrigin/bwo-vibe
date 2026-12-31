@@ -2,6 +2,7 @@
 import { Link, roomOf } from '../phone/link.js';
 
 const PING = 45000;
+const MAX = 3.9e6; // the relay cuts the whole line on a message over 4 MB
 
 /** A connection that comes back by itself. For subclasses: opened(ws), heard(ws, data), closed(), changed(), and why(code) -> the state after a refusal. */
 class Line {
@@ -90,7 +91,9 @@ export class Host extends Line {
     try {
       const fn = this.commandOf(s, call);
       if (!fn) throw new Error('Cette version de BWO Vibe ne sait pas faire ça : mets-la à jour sur ton PC.');
-      s.link.send({ id, value: await fn(...args) });
+      const value = await fn(...args);
+      if (Buffer.byteLength(JSON.stringify(value) ?? '') > MAX) throw new Error('Trop lourd pour le téléphone : ouvre-le sur le PC.');
+      s.link.send({ id, value });
     } catch (e) { s.link.send({ id, error: e.message }); }
   }
 }

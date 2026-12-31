@@ -13,20 +13,22 @@ import { Profile } from './profile.js';
 import { Phones, phoneCommands } from './phone.js';
 import { Teams } from './team.js';
 import { listNotes, readNote, createNote, writeNote } from './notes.js';
-import { picture, gamePicture, savePhoto } from './picture.js';
+import { picture, thumb, gamePicture, savePhoto } from './picture.js';
 import { Push } from './push.js';
 import { nextAccount } from './limit.js';
 import { newSecret } from '../phone/link.js';
 import { makeToolset, publishImage, captureStudio, linkedStudio } from './toolset.js';
-import { detectTools, tools, run } from './tools.js';
+import { detectTools, tools, run, STUDIO_MCP } from './tools.js';
 import { handler } from './protocol.js';
 import { ROLES, KIND_JOBS, CHARTE, jobPrompt } from './roles.js';
-import { inside, slash } from './store.js';
+import { inside, slash, onDamaged } from './store.js';
 import { readMap } from './map.js';
 import * as assets from './assets.js';
 import * as st from './studio.js';
 import { Sync } from './sync.js';
 import { gameStats } from './stats.js';
+import { Journal } from './journal.js';
+import { Desktop } from './desktop.js';
 import { update, watchUpdates, checkUpdate, assertInstaller, installUpdate } from './updates.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'bwo', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
@@ -44,7 +46,7 @@ const RELAY = process.env.BWO_RELAY ?? 'https://bwo-vibe.bwo-vibe-relay.workers.
 // Window buttons, in the colours of style.css.
 const BAR = { clair: { color: '#ece6dc', symbolColor: '#645e57', height: 44 }, sombre: { color: '#14100d', symbolColor: '#b09f91', height: 44 } };
 
-let win, projects, agents, history, phones, teams, sync, profile, signedIn, push, awake, newsAfter, leaving = false;
+let win, projects, agents, history, journal, desktop, phones, teams, sync, profile, signedIn, push, awake, newsAfter, leaving = false;
 const limits = new Map(); // Claude account id -> end of its usage limit (ms)
 const drawings = new Map(); // asked of the window: id -> its answer
 const open = new Map(); // project id -> folder watcher
@@ -60,7 +62,23 @@ nativeTheme.on('updated', showTheme); // changed in Windows while the app is ope
 
 const emit = (type, payload) => { if (win && !win.isDestroyed()) win.webContents.send('event', type, payload); phones?.forward(type, payload); teams?.forward(type, payload); };
 
-function changed(projectId) { emit('files', { projectId }); }
+function changed(projectId) { settle(projectId); emit('files', { projectId }); }
+
+/** Hands the user's answers to the agents that asked. */
+function reply(projectId, replies) {
+  for (const { agentId, text } of replies) try {
+    if (agents.deliver(projectId, agentId, text) === 'absent') emit('toast', { text: 'Réponse gardée, mais l’agent qui a fait cet asset a été fermé.' });
+  } catch (e) { emit('toast', { text: `Réponse gardée pour l’agent, qui n’a pas pu redémarrer : ${e.message}`, bad: true }); }
+}
+const later = new Set();
+/** Answers the requests left hanging by files that vanished. */
+function settle(projectId) {
+  const project = projects.state.projects.find((p) => p.id === projectId);
+  if (!project || !fs.existsSync(project.dir)) return;
+  let r; try { r = assets.settle(project, (agentId) => { const p = agents.panes.get(agentId); return !!p?.pty && ['done', 'interrupted'].includes(p.state); }); } catch { r = { replies: [], later: true }; } // records held by another program
+  reply(projectId, r.replies);
+  if (r.later && !later.has(projectId)) { later.add(projectId); setTimeout(() => { later.delete(projectId); if (open.has(projectId)) changed(projectId); }, 11000); }
+}
 
 function attention(pane, title, body, section = 'assets') {
   phones.notify({ title, body, tag: pane.id, screen: { project: pane.projectId, ...(section === 'assets' ? { review: true } : { pane: pane.id }) } });
@@ -78,29 +96,50 @@ async function openWindow(target) {
 }
 
 function watch(project) {
-  let timer;
-  const w = fs.watch(project.dir, { recursive: true }, (_e, file) => {
-    if (file && file.split(path.sep).some((s) => assets.SKIP.has(s))) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => changed(project.id), 500);
+  let timer, again, w;
+  const start = () => {
+    try {
+      w = fs.watch(project.dir, { recursive: true }, (_e, file) => {
+        if (file && file.split(path.sep).some((s) => assets.SKIP.has(s))) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => changed(project.id), 500);
+      });
+      w.on('error', fell);
+    } catch { fell(); }
+  };
+  // Folder moved, drive unplugged: set again until it holds, or new files would never show.
+  const fell = () => { w?.close(); w = undefined; clearTimeout(again); again = setTimeout(() => { start(); changed(project.id); }, 3000); };
+  start();
+  return { close: () => { clearTimeout(timer); clearTimeout(again); w?.close(); } };
+}
+
+const syncErrors = new Map(); // project id -> why its remembered sync is not running yet
+/** Starts a remembered sync, and keeps trying: the port may be taken for a moment. The user is told once. */
+function keepSync(project) {
+  const { id } = project;
+  sync.start(project).then(() => { if (syncErrors.delete(id)) emit('game', { projectId: id }); }, (e) => {
+    if (!syncErrors.has(id)) emit('toast', { text: e.message, bad: true });
+    syncErrors.set(id, e.message);
+    emit('game', { projectId: id });
+    setTimeout(() => { if (open.has(id) && project.sync && sync.status(id).state === 'off') keepSync(project); }, 15000);
   });
-  w.on('error', () => w.close());
-  return w;
 }
 
 function closeProject(id) {
   agents.pause(id);
   teams.close(id);
   sync.stop(id);
+  syncErrors.delete(id);
   open.get(id)?.close();
   open.delete(id);
 }
 
 async function gameStatus(id) {
   const project = projects.get(id);
-  const studios = await st.listStudios();
+  const studios = await st.listStudios(), before = JSON.stringify([project.place, project.online]);
   const linked = await st.findStudio(project, studios);
-  return { studios: studios.map((s) => ({ key: st.placeKey(s), name: s.name, mode: s.mode })), linked: linked && { key: st.placeKey(linked), name: linked.name, mode: linked.mode }, place: project.place ?? null, sync: sync.status(id), holder: agents.holder(id) };
+  if (JSON.stringify([project.place, project.online]) !== before) projects.save(); // published, or its address learnt
+  return { studios: studios.map((s) => ({ key: st.placeKey(s), name: s.name, mode: s.mode })), linked: linked && { key: st.placeKey(linked), name: linked.name, mode: linked.mode }, place: project.place ?? null, sync: { ...sync.status(id), ...(syncErrors.has(id) && { error: syncErrors.get(id) }) }, holder: agents.holder(id) };
 }
 
 /** The window's picture of a 3D model or an effect. */
@@ -127,6 +166,7 @@ async function onLimit(pane) {
     }
   } catch { /* closed or handed over by the user meanwhile */ }
   if (pane.limit) attention(pane, `${pane.name} s’est arrêté`, pane.activity, 'agents');
+  agents.report(pane, 'a été arrêté par la limite d’utilisation de son compte. Regarde ce qui est déjà fait, puis vois avec l’utilisateur');
 }
 
 // The makers' own installers put them where tools.js looks, and Claude Code then keeps itself up to date.
@@ -156,6 +196,24 @@ async function modelFor(role, asked) {
   if (asked !== undefined || model !== CHATGPT || codexReady() || !tools.claude) return model;
   emit('toast', { text: 'Codex est absent ou trop ancien : Claude s’en charge à la place de ChatGPT.' });
   return s.model === CHATGPT ? 'opus' : s.model;
+}
+
+/** Starts an agent that another agent asks for. */
+async function openAgent({ modeOf, account, ...options }) {
+  const model = await modelFor(options.role, options.model);
+  return agents.start({ ...options, model, mode: modeOf(model), account: model === CHATGPT ? undefined : account });
+}
+
+/** An order to the workshop. modeOf, parent: when an agent asks for it. */
+async function startJob({ projectId, kind, description, variants, refs = [], model, mode, account, modeOf, parent }) {
+  const project = projects.get(projectId);
+  if (!Object.hasOwn(KIND_JOBS, kind)) throw new Error('Outil inconnu');
+  description = String(description).trim();
+  if (!description) throw new Error('Décris ce que tu veux.');
+  model = await modelFor(KIND_JOBS[kind].role, model);
+  if (modeOf) { mode = modeOf(model); if (model === CHATGPT) account = undefined; }
+  const files = refs.map((r) => (path.isAbsolute(r) ? r : assets.normalize(project, r)));
+  return agents.start({ projectId, role: KIND_JOBS[kind].role, tab: 'atelier', name: `Atelier ${KIND_JOBS[kind].label}`, model, mode, account, parent, prompt: jobPrompt(kind, description, variants, files), job: { kind, description: description.slice(0, 2000), at: Date.now() } });
 }
 
 /** Lets phones in, or not. The computer stays awake meanwhile, screen aside: asleep, it cannot be reached. */
@@ -196,18 +254,19 @@ const api = {
   copy: (text) => clipboard.writeText(String(text)),
   pasteText: () => clipboard.readText(),
   saveSettings: (s) => {
-    const { projectsDir, model, visualModel, account, mode, fontSize, theme, autoRelay } = { ...projects.state.settings, ...s };
-    projects.state.settings = { projectsDir, model, visualModel, account: projects.state.accounts.some((a) => a.id === account) ? account : '', mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: ['clair', 'sombre'].includes(theme) ? theme : 'auto', autoRelay: !!autoRelay };
+    const { projectsDir, model, visualModel, account, mode, fontSize, theme, autoRelay, spawn, agentApp } = { ...projects.state.settings, ...s };
+    projects.state.settings = { projectsDir, model, visualModel, account: projects.state.accounts.some((a) => a.id === account) ? account : '', mode, fontSize: Math.min(24, Math.max(9, Number(fontSize) || 13)), theme: ['clair', 'sombre'].includes(theme) ? theme : 'auto', autoRelay: !!autoRelay, spawn: spawn !== false, agentApp: agentApp !== false };
     projects.save();
     showTheme();
     return projects.state.settings;
   },
   checkUpdate,
-  installUpdate: () => {
+  installUpdate: async () => {
     if (update.state !== 'prete') return;
     assertInstaller();
     if (!mayLeave('Mettre à jour')) return;
     leaving = true;
+    await desktop.leave();
     installUpdate();
   },
   phone: () => ({ ...phones.status(), qr: projects.state.phone && renderSVG(`${RELAY}/#${projects.state.phone}`, { border: 3 }) }),
@@ -246,9 +305,9 @@ const api = {
   projects: () => projects.list(),
   createProject: (name) => { const p = projects.create(name); emit('projects'); return p; },
   drawn: (id, data) => { drawings.get(id)?.(data); },
-  addProject: async () => { const dir = await api.pickFolder(); return dir && projects.add(dir); },
-  renameProject: (id, name) => { name = String(name).trim().slice(0, 80); if (name) projects.update(id, { name }); },
-  forgetProject: async (id) => { closeProject(id); await teams.leave(id).catch(() => {}); projects.forget(id); },
+  addProject: async () => { const dir = await api.pickFolder(); if (!dir) return dir; const p = projects.add(dir); emit('projects'); return p; },
+  renameProject: (id, name) => { name = String(name).trim().slice(0, 80); if (!name) return; projects.update(id, { name }); emit('projects'); },
+  forgetProject: async (id) => { closeProject(id); await teams.leave(id).catch(() => {}); projects.forget(id); journal.forget(id); emit('projects'); },
   revealProject: (id) => shell.openPath(projects.get(id).dir),
   openProject: (id) => {
     const project = projects.get(id);
@@ -256,7 +315,8 @@ const api = {
     if (!open.has(id)) {
       open.set(id, watch(project));
       teams.open(id);
-      if (project.sync) sync.start(project).catch((e) => emit('toast', { text: e.message, bad: true }));
+      if (project.sync) keepSync(project);
+      settle(id);
       history.snapshot(project, 'Ouverture du projet').catch((e) => emit('toast', { text: e.message, bad: true }));
     }
     return { panes: agents.list(id), holder: agents.holder(id) };
@@ -273,52 +333,31 @@ const api = {
   write: (paneId, data) => agents.write(paneId, data),
   resize: (paneId, cols, rows) => agents.resize(paneId, cols, rows),
   freeStudio: (id) => agents.freeStudio(id),
-  runJob: async (projectId, { kind, description, variants, refs = [], model, mode, account }) => {
-    const project = projects.get(projectId);
-    if (!KIND_JOBS[kind]) throw new Error('Outil inconnu');
-    description = String(description).trim();
-    if (!description) throw new Error('Décris ce que tu veux.');
-    model = await modelFor(KIND_JOBS[kind].role, model);
-    const files = refs.map((r) => (path.isAbsolute(r) ? r : assets.normalize(project, r)));
-    return agents.start({ projectId, role: KIND_JOBS[kind].role, tab: 'atelier', name: `Atelier ${KIND_JOBS[kind].label}`, model, mode, account, prompt: jobPrompt(kind, description, variants, files), job: { kind, description: description.slice(0, 2000), at: Date.now() } });
-  },
+  runJob: (projectId, { kind, description, variants, refs, model, mode, account }) => startJob({ projectId, kind, description, variants, refs, model, mode, account }),
 
   assets: (id) => assets.listAssets(projects.get(id)),
   seenAsset: (id, rel) => { if (assets.entryOf(projects.get(id), rel)?.fresh) assets.patch(projects.get(id), assets.normalize(projects.get(id), rel), { fresh: false }); },
-  /** Returns how many variants still need an answer before the agent gets one. */
-  verdict: (id, rels, accepted, remark = '') => {
-    const project = projects.get(id);
-    const requests = new Set();
-    let pending = 0;
-    const reply = (agentId, text) => { if (agents.deliver(id, agentId, text) === 'absent') emit('toast', { text: 'Réponse gardée, mais l’agent qui a fait cet asset a été fermé.' }); };
-    for (const p of rels) {
-      const rel = assets.normalize(project, p);
-      assets.register(project, rel, { status: accepted ? 'validated' : 'refused', remark, fresh: false });
-      const { requestId, agentId } = assets.entryOf(project, rel);
-      if (requestId) requests.add(requestId);
-      else if (agentId && !accepted) reply(agentId, `L'utilisateur a regardé ton travail :\n- ${rel} : À REFAIRE${remark ? ` — ${remark}` : ''}`);
-    }
-    const all = assets.listAssets(project);
-    for (const requestId of requests) {
-      const group = all.filter((a) => a.requestId === requestId);
-      const waiting = group.filter((a) => a.status === 'review').length;
-      pending += waiting;
-      if (waiting) continue;
-      const lines = group.map((a) => `- ${a.path} : ${a.status === 'validated' ? 'ACCEPTÉ' : 'À REFAIRE'}${a.remark ? ` — ${a.remark}` : ''}`);
-      reply(group[0].agentId, `Réponse de l'utilisateur à ta demande d'avis :\n${lines.join('\n')}`);
-    }
+  /** answer: true, false (to redo) or 'reject' (given up). seen: { [path]: the `current` on screen }: refused when one has changed since. Returns how many variants still need an answer before the agent gets one. */
+  verdict: (id, rels, answer, remark, seen, by) => {
+    let r; try { r = assets.judge(projects.get(id), rels, answer, remark, by, seen); } catch (e) { changed(id); throw e; } // the screen shows it as it is now
+    const { pending, replies } = r;
+    reply(id, replies);
     changed(id);
     return pending;
   },
-  publishAsset: async (id, rel) => { const r = await publishImage(projects.get(id), rel); changed(id); return r; },
+  publishAsset: async (id, rel) => { const r = await publishImage(projects.get(id), rel, true); changed(id); return r; },
   restoreRevision: (id, rel, rev) => { assets.restoreRevision(projects.get(id), assets.normalize(projects.get(id), rel), rev); changed(id); },
-  deleteAsset: async (id, rel) => {
-    const project = projects.get(id);
-    rel = assets.normalize(project, rel);
-    await shell.trashItem(inside(project.dir, rel));
-    if (project.team?.files?.includes(rel)) teams.choose(id, 'files', rel, false); // another file of that name was not chosen
-    assets.forgetAsset(project, rel);
+  /** Returns the same as verdict: in the middle of a request, it is an answer. */
+  deleteAsset: async (id, p, by) => {
+    const project = projects.get(id), { rel, gone } = assets.locate(project, p);
+    if (!gone) await shell.trashItem(inside(project.dir, rel));
+    if (project.team?.files?.includes(rel)) { // another file of that name was not chosen
+      if (project.team.id) teams.choose(id, 'files', rel, false); else project.team.files = project.team.files.filter((f) => f !== rel);
+    }
+    const { pending, replies } = assets.forgetAsset(project, rel, by);
+    reply(id, replies);
     changed(id);
+    return pending;
   },
   revealAsset: (id, rel) => shell.showItemInFolder(inside(projects.get(id).dir, rel)),
   exportAsset: async (id, rel) => {
@@ -359,9 +398,9 @@ const api = {
   },
   library: (exceptId) => projects.list().filter((p) => p.id !== exceptId && !p.missing).flatMap((p) => assets.listAssets(p).slice(0, 200).map((a) => ({ ...a, projectId: p.id, project: p.name }))),
   copyFromLibrary: (toId, fromId, rel) => {
-    const copied = api.copyInto(toId, inside(projects.get(fromId).dir, rel));
+    const known = assets.identify(projects.get(fromId), rel), copied = api.copyInto(toId, inside(projects.get(fromId).dir, known.rel), known.kind);
     const [from, to] = [fromId, toId].map((id) => inside(projects.get(id).dir, CHARTE));
-    if (assets.kindOf(rel) === 'charte' && fs.existsSync(from)) { // the rules the agents follow
+    if (known.kind === 'charte' && fs.existsSync(from)) { // the rules the agents follow
       if (fs.existsSync(to)) emit('toast', { text: `Ce projet a déjà ses règles dans ${CHARTE} : elles sont gardées.` });
       else { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); }
     }
@@ -375,6 +414,11 @@ const api = {
 
   map: (id) => readMap(projects.get(id)),
   history: (id) => history.list(projects.get(id)),
+  /** Claude Desktop's access to the app: { installed, on, connected, error }. For the window only. */
+  desktop: () => desktop.status(),
+  setDesktop: (on) => desktop.set(!!on),
+  /** What the agents did in the app: [{ at, agent, text }], the latest first. */
+  agentLog: (id) => journal.list(projects.get(id).id),
   snapshot: (id, label) => history.snapshot(projects.get(id), String(label || 'Sauvegarde manuelle').slice(0, 200)),
   restore: (id, sha) => history.restore(projects.get(id), sha),
 
@@ -396,28 +440,44 @@ const api = {
   game: gameStatus,
   stats: (id) => gameStats(projects.get(id)),
   linkPlace: (id, key) => { projects.update(id, { place: key ?? undefined }); return gameStatus(id); },
-  openPlace: async (id) => {
-    const project = projects.get(id), file = st.placeFile(project);
+  /** Whether an open window belongs to another project. */
+  placeTaken: (id, key) => { const s = st.knownStudios().find((x) => st.placeKey(x) === key); return !!s && projects.state.projects.some((p) => p.id !== id && st.studioFor(p, [s])); },
+  /** Never fails when Studio is closed: what it returns tells. gentle: refused while something is being done in Studio. */
+  reconnectGame: async (id, gentle = false) => {
+    const project = projects.get(id);
+    if (!tools.studio && fs.existsSync(STUDIO_MCP)) emit('tools', await detectTools());
+    await st.reconnect(project, { gentle, taken: (s) => api.placeTaken(id, st.placeKey(s)) });
+    if (project.sync || sync.status(id).state === 'on') await sync.restart(project).then(() => syncErrors.delete(id), (e) => { syncErrors.set(id, e.message); if (project.sync) keepSync(project); });
+    const status = await gameStatus(id);
+    emit('game', { projectId: id });
+    return status;
+  },
+  /** online: the published game when it is known, else the local file. */
+  openPlace: async (id, online) => {
+    const project = projects.get(id), published = online && project.online && (!project.place || project.place === `place:${project.online.placeId}`) && st.windowOf(project);
+    if (published) { await openWindow(published); return project.name; }
+    const file = st.placeFile(project);
     if (fs.statSync(file).size < 100) await api.syncStart(id); // just made, and empty: the code comes from the sync
     await openWindow(file);
     return path.basename(file);
   },
   // Remembered: the sync starts again with the project, until the user stops it.
-  syncStart: async (id) => { await sync.start(projects.get(id)); projects.update(id, { sync: true }); },
-  syncStop: (id) => { projects.update(id, { sync: undefined }); sync.stop(id); },
+  syncStart: async (id) => { await sync.start(projects.get(id)); syncErrors.delete(id); projects.update(id, { sync: true }); },
+  syncStop: (id) => { projects.update(id, { sync: undefined }); syncErrors.delete(id); sync.stop(id); emit('game', { projectId: id }); },
   syncAccept: (id) => sync.accept(id),
   installTool,
-  play: async (id, start) => {
+  /** asker: the agent that asks, which may hold Studio itself. */
+  play: async (id, start, asker) => {
     const holder = agents.holder(id);
-    if (holder) throw new Error(`Studio est occupé par l’agent « ${holder.name} ».`);
+    if (holder && holder.id !== asker) throw new Error(`Studio est occupé par l’agent « ${holder.name} ».`);
     const s = await linkedStudio(projects.get(id));
     await st.studio.call('start_stop_play', { studio_id: s.id, is_start: !!start }, 60000);
     return gameStatus(id);
   },
-  capture: async (id) => {
+  capture: async (id, by) => {
     const project = projects.get(id);
     const rel = await captureStudio(project, `art/captures/capture-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`);
-    assets.register(project, rel, { status: 'validated', agent: 'Toi', fresh: false });
+    assets.register(project, rel, by ? { status: 'draft', agent: by.name, agentId: by.id, authors: [by.id, by.parent] } : { status: 'validated', agent: 'Toi', fresh: false });
     changed(id);
     return slash(rel);
   },
@@ -452,8 +512,10 @@ else {
   app.whenReady().then(async () => {
     const userData = app.getPath('userData');
     const appRoot = app.getAppPath();
+    onDamaged((file, copy) => { dialog.showMessageBox({ type: 'warning', title: 'BWO Vibe', message: 'Un fichier de BWO Vibe était abîmé', detail: `L’app repart sans ce qu’il contenait. Rien n’est effacé, une copie est gardée :\n${copy}` }).catch(() => {}); });
     projects = new Projects(userData, app.getPath('documents'), path.join(appRoot.replace(/app\.asar$/, 'app.asar.unpacked'), 'template'));
     history = new History(userData);
+    journal = new Journal(userData, (projectId) => emit('agentLog', { projectId }));
     // News are shown once, after an update; until 0.6.1 the version was not kept.
     if (!projects.isNew && projects.state.version !== app.getVersion()) newsAfter = projects.state.version ?? '';
     projects.state.version = app.getVersion();
@@ -473,13 +535,20 @@ else {
     teams = new Teams({ relay: RELAY, projects, agents, emit, profile, add: (id, file, kind, from) => api.copyInto(id, file, kind, from) });
     phones = new Phones({
       relay: RELAY, agents, push, here: () => !!win?.isFocused() && powerMonitor.getSystemIdleTime() < 60,
-      commands: phoneCommands({ version: app.getVersion(), projects, agents, api, push, gamePicture, savePhoto, team: (id) => teams.status(id), picture: (project, a) => picture(project, a, (rel, kind) => draw(project.id, rel, kind)), open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
+      commands: phoneCommands({ version: app.getVersion(), projects, agents, api, push, gamePicture, savePhoto, team: (id) => teams.status(id), profile: profileView, set: () => emit('settings', { settings: projects.state.settings, presets: projects.state.presets }),
+        ...Object.fromEntries(Object.entries({ picture, thumb }).map(([k, show]) => [k, (project, a) => show(project, a, (rel, kind) => draw(project.id, rel, kind))])), open: (id) => { api.openProject(id); emit('opened', { projectId: id }); } }),
       onState: (s) => emit('phone', s), onJoin: () => emit('toast', { text: 'Un téléphone est connecté à BWO Vibe.' }),
     });
     sync = new Sync({ remember: (id, patch) => projects.update(id, patch), changed: (projectId) => emit('game', { projectId }) });
     await detectTools();
-    await startServer(agents.byToken, (pane, event, input) => agents.hook(pane, event, input), makeToolset({ projects, agents, changed, attention, openWindow }),
-      (code) => profile.finish(code).then(() => { win?.show(); win?.focus(); }));
+    const toolset = makeToolset({ projects, agents, changed, attention, openWindow, startAgent: openAgent, startJob, api, did: ({ projectId, name }, text) => { try { journal.add(projectId, name, text); } catch { /* the toast tells */ } emit('toast', { text: `${name} ${text}` }); } });
+    await startServer(agents.byToken, (pane, event, input) => agents.hook(pane, event, input), toolset,
+      (code) => profile.finish(code).then(() => { win?.show(); win?.focus(); }), desktop = new Desktop({
+        projects, agents, userData, program: process.execPath, port: () => serverInfo.port, changed: (s) => emit('desktop', s), openIds: () => [...open.keys()],
+        ready: () => { if (!profile.user) throw new Error('Connecte-toi d’abord dans BWO Vibe avec Discord.'); },
+        open: (id, acting) => { if (!acting) return; api.openProject(id); emit('opened', { projectId: id }); },
+      }));
+    desktop.start(toolset);
     protocol.handle('bwo', handler(appRoot, projects, theme));
     ipcMain.handle('call', async (e, name, args) => {
       if (e.senderFrame?.url !== PAGE || e.senderFrame !== win.webContents.mainFrame) return { error: 'Interdit' };
@@ -494,5 +563,5 @@ else {
     watchUpdates((u) => emit('update', u));
   }).catch((e) => { dialog.showErrorBox('BWO Vibe n’a pas pu démarrer', e.stack ?? String(e)); app.quit(); });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => { profile?.stop(); phones?.stop(); teams?.stop(); agents?.stopAll(); sync?.close(); st.studio.stop(); });
+  app.on('will-quit', () => { profile?.stop(); phones?.stop(); teams?.stop(); desktop?.stop(); agents?.stopAll(); sync?.close(); st.studio.stop(); });
 }

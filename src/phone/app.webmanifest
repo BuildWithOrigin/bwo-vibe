@@ -1,1 +1,76 @@
-{ "name": "BWO Vibe", "short_name": "BWO Vibe", "lang": "fr", "display": "standalone", "background_color": "#14100d", "theme_color": "#14100d", "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }] }
+{
+ "id": "/",
+ "start_url": "/",
+ "scope": "/",
+ "name": "BWO Vibe",
+ "short_name": "BWO Vibe",
+ "description": "Tes agents, tes créations et ton jeu Roblox, depuis ton téléphone.",
+ "lang": "fr",
+ "dir": "ltr",
+ "display": "standalone",
+ "orientation": "any",
+ "background_color": "#14100d",
+ "theme_color": "#1d1814",
+ "categories": [
+  "developer",
+  "productivity"
+ ],
+ "icons": [
+  {
+   "src": "icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "icon.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "icon-maskable.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ],
+ "shortcuts": [
+  {
+   "name": "À valider",
+   "short_name": "À valider",
+   "url": "/#aller=valider",
+   "icons": [
+    {
+     "src": "icon-192.png",
+     "sizes": "192x192",
+     "type": "image/png"
+    }
+   ]
+  },
+  {
+   "name": "Créer dans l’Atelier",
+   "short_name": "Atelier",
+   "url": "/#aller=creer",
+   "icons": [
+    {
+     "src": "icon-192.png",
+     "sizes": "192x192",
+     "type": "image/png"
+    }
+   ]
+  },
+  {
+   "name": "Mon jeu",
+   "short_name": "Mon jeu",
+   "url": "/#aller=jeu",
+   "icons": [
+    {
+     "src": "icon-192.png",
+     "sizes": "192x192",
+     "type": "image/png"
+    }
+   ]
+  }
+ ]
+}

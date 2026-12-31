@@ -3,7 +3,7 @@ import * as agentsUI from './agents.js';
 import { mountAssets, mountAtelier, mountLibrary } from './assets.js';
 import { mountGame, mountMap, mountNotes, mountTeam, mountHistory } from './game.js';
 import { thumbnail } from './viewer.js';
-import { MODELS } from './models.js';
+import { MODELS, MODES } from './models.js';
 import { NEWS } from './news.js';
 import { mountGuide } from './guide.js';
 
@@ -11,8 +11,7 @@ export const S = { projects: [], presets: [], accounts: [], settings: {}, tools:
 const SECTIONS = { agents: ['Agents', 'agents'], atelier: ['Atelier', 'atelier'], assets: ['Assets', 'assets'], jeu: ['Mon jeu', 'jeu'], carte: ['Carte', 'carte'] };
 const PANELS = { biblio: ['Bibliothèque', 'biblio', mountLibrary], notes: ['Notes', 'notes', mountNotes], equipe: ['Équipe', 'equipe', mountTeam], historique: ['Historique', 'historique', mountHistory] };
 const MOUNT = { agents: agentsUI.mount, atelier: mountAtelier, assets: mountAssets, jeu: mountGame, carte: mountMap };
-export const MODES = { '': 'Mes réglages habituels', manual: 'Demander à chaque fois', acceptEdits: 'Modifier les fichiers sans demander', auto: 'Automatique (l’IA juge)', plan: 'Plan d’abord', bypassPermissions: 'Ne rien demander (risqué)' };
-export { MODELS };
+export { MODELS, MODES };
 export const BY_ROLE = 'role'; // in a list of models: each role keeps the one set for it
 export const modelOf = (role) => (S.roles[role]?.visual ? S.settings.visualModel : S.settings.model);
 /** A list of the Claude accounts, once there are several. */
@@ -76,15 +75,27 @@ function drawTopbar() {
   );
 }
 
+let drawn = '', live = 0; // live: agents counted in the header
 export function draw() {
+  const field = document.activeElement; // the terminal being typed in survives: another agent showing up must not take the keys away
+  const place = `${S.current} ${S.section}`, top = place === drawn && main.querySelector('.home, .launcher')?.scrollTop;
+  drawn = place;
+  mountView();
+  const box = top && main.querySelector('.home, .launcher');
+  if (box) box.scrollTop = top;
+  if (field !== document.activeElement && field.isConnected && main.contains(field)) field.focus({ preventScroll: true });
+}
+const liveOf = (id) => agentsUI.panesOf(id).filter((x) => x.live).length;
+function mountView() {
   view?.destroy?.(); view = null;
   drawTopbar();
   const p = S.profile.user && project();
+  live = p ? liveOf(p.id) : 0;
   if (!p) { aside.hidden = true; panelView?.destroy?.(); panelView = null; S.panel = null; view = S.profile.user ? home() : welcome(); return; }
   const body = h('div.body');
   fill(main, h('div.head', {},
-    h('div.head-left', { id: 'head-left' }),
-    h('nav.sections', {}, Object.entries(SECTIONS).map(([k, [label, ic]]) => h('button', { class: S.section === k ? 'on' : '', 'aria-current': S.section === k ? 'page' : null, onclick: () => go(p.id, k) }, icon(ic), h('span', {}, label), k === 'assets' && S.reviews[p.id] > 0 && h('b.count', {}, String(S.reviews[p.id]))))),
+    h('div.head-left', { id: 'head-left', onwheel: (e) => { if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY; } }),
+    h('nav.sections', {}, Object.entries(SECTIONS).map(([k, [label, ic]]) => h('button', { class: S.section === k ? 'on' : '', 'aria-current': S.section === k ? 'page' : null, onclick: () => { if (k === 'assets' && S.section === k && S.filters?.[p.id]) S.filters[p.id].open = null; go(p.id, k); } }, icon(ic), h('span', {}, label), k === 'assets' && S.reviews[p.id] > 0 && h('b.count', {}, String(S.reviews[p.id]))))),
     h('div.head-right', { id: 'head-right' }, agentsUI.headActions(p))), body);
   view = MOUNT[S.section](body, p) ?? {};
 }
@@ -299,9 +310,33 @@ function phone() {
   return h('div', {}, h('h3', {}, 'Téléphone'), box);
 }
 
+let showDesktop; // of the settings dialog opened last
+/** Claude Desktop, on this PC, using the app: off until the user asks for it. Immediate, like the phone. */
+function desktop() {
+  const box = h('div.accounts', {}, h('small', {}, 'Recherche de Claude Desktop…'));
+  let changed = false, busy = false, last;
+  const show = (d) => {
+    last = d;
+    const state = d.on ? (d.connected ? 'Activé, Claude Desktop est connecté' : 'Activé, Claude Desktop n’est pas connecté') : d.installed ? 'Désactivé' : 'Claude Desktop n’est pas installé sur ce PC.';
+    fill(box, h('small', {}, 'Demande à Claude Desktop d’agir dans tes projets : il se sert de BWO Vibe comme tes agents.'), h('strong', {}, state),
+      d.error && h('small.bad', {}, d.error),
+      changed && h('small', {}, 'Ferme complètement Claude Desktop (aussi près de l’horloge), puis rouvre-le : il lit ce réglage au démarrage.'),
+      (d.installed || d.on) && (d.on ? button('Désactiver', 'x', () => set(false), '', { disabled: busy }) : button('Activer', 'link', () => set(true), '', { disabled: busy })));
+  };
+  const set = async (on) => {
+    if (on && !await confirmBox('Ouvrir BWO Vibe à Claude Desktop ?', 'Claude Desktop pourra agir dans tous tes projets BWO Vibe : lire et écrire les notes, lancer des agents, piloter la synchro et Studio, juger ou supprimer des créations. Il te demande ton accord avant chaque action, sauf si tu choisis « toujours autoriser ». Il ne touche ni à tes comptes, ni au code du téléphone, ni aux permissions. Tu peux désactiver ici quand tu veux.', 'Activer', false)) return;
+    busy = true; show(last);
+    let d;
+    try { d = await call('setDesktop', on); changed = !d.error && d.on === on; } finally { busy = false; show(d ?? last); }
+  };
+  showDesktop = (d) => { if (box.isConnected && last) show(d); };
+  window.bwo.call('desktop').then(show, () => fill(box, h('small.bad', {}, 'État de Claude Desktop illisible.')));
+  return h('div', {}, h('h3', {}, 'Claude Desktop'), box);
+}
+
 function settings() {
   return modal((close) => {
-    const s = { ...S.settings };
+    const s = { ...S.settings }, before = { ...s }; // only what is changed here is saved: a phone may set the rest meanwhile
     const dir = h('output.path', {}, s.projectsDir);
     const tool = (name, v, link) => h('div.row.between', {}, h('span', {}, name), v ? h('small.path', { title: String(v) }, v === true ? 'Installé' : v) : link ? button('Installer', 'link', () => call('link', link)) : h('small.bad', {}, 'Introuvable'));
     return [h('h2', {}, 'Réglages'),
@@ -311,7 +346,10 @@ function settings() {
       h('label', {}, 'Modèle pour les images, les interfaces et la charte', select(MODELS, s.visualModel, (v) => { s.visualModel = v; })),
       accounts(s),
       phone(),
+      desktop(),
       h('label', {}, 'Permissions des nouveaux agents', select(MODES, s.mode, (v) => { s.mode = v; })),
+      h('label', {}, 'Les agents peuvent ouvrir d’autres agents', select({ oui: 'Oui', non: 'Non' }, s.spawn === false ? 'non' : 'oui', (v) => { s.spawn = v === 'oui'; })),
+      h('label', {}, 'Les agents peuvent utiliser l’app comme moi', select({ oui: 'Oui : jeu, notes, Atelier, assets…', non: 'Non' }, s.agentApp === false ? 'non' : 'oui', (v) => { s.agentApp = v === 'oui'; })),
       h('label', {}, 'Thème', select(THEMES, s.theme, (v) => { s.theme = v; }, 'Thème')),
       h('label', {}, 'Taille du texte des terminaux', h('input', { type: 'number', min: '9', max: '24', value: String(s.fontSize), oninput: (e) => { s.fontSize = +e.target.value; } })),
       h('h3', {}, 'Outils détectés'), tool('Claude Code', S.tools.claude), tool('Codex (ChatGPT)', S.tools.codex, 'codex'), tool('Roblox Studio', S.tools.studio), tool('Blender', S.tools.blender), tool('Git', S.tools.git),
@@ -319,7 +357,7 @@ function settings() {
         const u = await call('checkUpdate');
         toast({ aucune: 'Tu as déjà la dernière version.', telechargement: `La version ${u.version} se télécharge : clique sur « Mettre à jour » en haut.`, prete: `La version ${u.version} est prête : clique sur « Mettre à jour » en haut.` }[u.state]);
       })),
-      h('div.row.end', {}, h('div.row', {}, button('Annuler', null, () => close()), button('Enregistrer', null, async () => { S.settings = await call('saveSettings', s); agentsUI.applyFont(); resetChoices(); close(); draw(); }, 'primary')))];
+      h('div.row.end', {}, h('div.row', {}, button('Annuler', null, () => close()), button('Enregistrer', null, async () => { S.settings = await call('saveSettings', Object.fromEntries(Object.entries(s).filter(([k, v]) => v !== before[k]))); agentsUI.applyFont(); resetChoices(); close(); draw(); }, 'primary')))];
   });
 }
 
@@ -349,19 +387,42 @@ function palette() {
 }
 addEventListener('keydown', (e) => { if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); palette(); } }, true);
 
+/** « Pause » shows or goes as agents start and stop, whatever the page. */
+function drawActions(id) {
+  if (id !== S.current || liveOf(id) === live) return;
+  live = liveOf(id);
+  const right = document.getElementById('head-right');
+  if (right && project()) fill(right, agentsUI.headActions(project()));
+}
+/** The projects changed: from here, a phone or an agent. One that was forgotten closes its tab. */
+function onProjects(l) {
+  S.projects = l;
+  const gone = S.open.filter((id) => !l.some((p) => p.id === id));
+  for (const id of gone) agentsUI.unload(id);
+  S.open = S.open.filter((id) => !gone.includes(id));
+  if (gone.includes(S.current)) { S.current = S.open.at(-1) ?? null; closePanel(); return draw(); }
+  S.current ? drawTopbar() : draw();
+}
+
 // --- Events from the main process ----------------------------------------------------------------
 window.bwo.on((type, d) => {
   if (type === 'data') return agentsUI.onData(d);
   if (type === 'theme') { document.documentElement.dataset.theme = d; return; }
   if (type === 'toast') return toast(d.text, d.bad);
-  if (type === 'goto') return S.open.includes(d.projectId) && go(d.projectId, d.section);
-  if (type === 'pane') { if (S.open.includes(d.projectId)) { agentsUI.onPane(d); drawTopbar(); } }
-  if (type === 'paneGone') { agentsUI.onGone(d); drawTopbar(); }
+  if (type === 'goto') {
+    const f = S.filters?.[d.projectId];
+    if (d.section === 'assets' && !f?.open) (S.filters ??= {})[d.projectId] = { kind: 'tout', q: '', open: null, status: 'review' };
+    return S.open.includes(d.projectId) && go(d.projectId, d.section);
+  }
+  if (type === 'pane') { if (S.open.includes(d.projectId)) { agentsUI.onPane(d); drawTopbar(); drawActions(d.projectId); } }
+  if (type === 'paneGone') { agentsUI.onGone(d); drawTopbar(); drawActions(d.projectId); }
   if (type === 'holder') S.holders[d.projectId] = d.holder;
   if (type === 'draw') return thumbnail(fileUrl(d.from, d.asset, Date.now()), d.kind).then((data) => window.bwo.call('drawn', d.id, data));
-  if (type === 'projects') return call('projects').then((l) => { S.projects = l; if (!S.current) draw(); });
+  if (type === 'projects') return call('projects').then(onProjects);
   if (type === 'profile') return onProfile(d);
   if (type === 'phone') return reloadPhone?.();
+  if (type === 'desktop') return showDesktop?.(d);
+  if (type === 'settings') { S.settings = d.settings; S.presets = d.presets; resetChoices(); if (main.querySelector('.launcher')) draw(); return; } // from a phone
   if (type === 'opened') return S.open.includes(d.projectId) || join(d.projectId);
   if (type === 'update') return onUpdate(d);
   if (type === 'tools') S.tools = d;
